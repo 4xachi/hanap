@@ -308,12 +308,38 @@ class WorkerBroker:
                 res["recent_folders"] = list(self.config_data["recent_folders"])
         return res
 
-    def search(self, query: str, exts: list[str], limit: int) -> dict[str, Any]:
+    def search(
+        self,
+        query: str,
+        exts: list[str],
+        limit: int,
+        *,
+        modified_days: int | None = None,
+        mode: str = "normal",
+        sort: str = "relevance",
+        offset: int = 0,
+    ) -> dict[str, Any]:
         if not query.strip():
-            return {"ok": True, "elapsed_ms": 0.0, "data": {"total": 0, "hits": []}}
+            return {"ok": True, "elapsed_ms": 0.0, "data": {"total": 0, "hits": [], "facets": {}}}
         if not self.current_folder:
-            return {"ok": True, "elapsed_ms": 0.0, "data": {"total": 0, "hits": []}}
-        return self._call(lambda: self.worker.search(query, exts=exts, limit=limit), is_search=True)
+            return {"ok": True, "elapsed_ms": 0.0, "data": {"total": 0, "hits": [], "facets": {}}}
+        return self._call(
+            lambda: self.worker.search(
+                query,
+                exts=exts,
+                limit=limit,
+                modified_days=modified_days,
+                mode=mode,
+                sort=sort,
+                offset=offset,
+            ),
+            is_search=True,
+        )
+
+    def skipped_files(self) -> dict[str, Any]:
+        if not self.current_folder:
+            return {"ok": True, "data": []}
+        return self._call(self.worker.skipped_files)
 
     def get_document(self, rel_path: str) -> dict[str, Any]:
         if not rel_path.strip() or not self.current_folder:
@@ -460,7 +486,25 @@ def _make_handler(broker: WorkerBroker) -> type[BaseHTTPRequestHandler]:
                 exts = body.get("exts")
                 ext_list = [str(e) for e in exts] if isinstance(exts, list) else []
                 limit = int(body.get("limit", 200) or 200)
-                self._send_json(broker.search(query, ext_list, limit))
+                raw_days = body.get("modified_days")
+                modified_days = int(raw_days) if raw_days is not None else None
+                mode = str(body.get("mode") or "normal")
+                sort = str(body.get("sort") or "relevance")
+                offset = int(body.get("offset", 0) or 0)
+                self._send_json(
+                    broker.search(
+                        query,
+                        ext_list,
+                        limit,
+                        modified_days=modified_days,
+                        mode=mode,
+                        sort=sort,
+                        offset=offset,
+                    )
+                )
+                return
+            if route == "/api/skipped":
+                self._send_json(broker.skipped_files())
                 return
             if route == "/api/document":
                 rel_path = str(body.get("rel_path", ""))

@@ -15,9 +15,9 @@ use thiserror::Error;
 
 const WRITER_HEAP_BYTES: usize = 64 * 1024 * 1024;
 const PROGRESS_INTERVAL_MS: u128 = 100;
-const PROGRESS_BATCH_COUNT: usize = 100;
+const PROGRESS_BATCH_COUNT: usize = 32;
 const INCREMENTAL_COMMIT_DOCS: usize = 1_000;
-const INCREMENTAL_COMMIT_MS: u128 = 2_000;
+const INCREMENTAL_COMMIT_MS: u128 = 1_000;
 
 const IGNORED_DIRS: &[&str] = &[
     ".git",
@@ -275,6 +275,11 @@ where
 
     let mut writer = index.writer(WRITER_HEAP_BYTES)?;
 
+    // If manifest was reset (e.g. version bump), clear stale Tantivy docs so we never duplicate rows.
+    if old_manifest.entries.is_empty() && index.doc_count() > 0 {
+        writer.delete_all_documents()?;
+    }
+
     let mut deleted = 0usize;
     for rel in &diff.deleted {
         index.delete_by_rel_path(&writer, rel);
@@ -284,6 +289,19 @@ where
         index.delete_by_rel_path(&writer, rel);
     }
 
+    // Run fast non-PDF files first, then PDFs smallest-first so search populates quickly.
+    tasks.sort_by_key(|t| (t.ext == "pdf", t.size_bytes));
+
+    // Dedicated pool isolates blocking PDF timeout waits from lopdf/pdf-extract's global Rayon pool.
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(2, 6);
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(workers)
+        .build()
+        .ok();
+
     let mut indexed = 0usize;
     let mut updated = 0usize;
     let mut scanned = unchanged;
@@ -292,6 +310,21 @@ where
     let mut docs_since_commit = 0usize;
     let mut committed_any = false;
     let chunk_size = PROGRESS_BATCH_COUNT.max(1);
+
+    // Emit initial progress immediately after scanning disk so the UI never appears frozen.
+    on_progress(SyncProgress {
+        scanned,
+        total_discovered,
+        indexed,
+        updated,
+        deleted,
+        unchanged,
+        no_text,
+        skipped,
+        filename_only,
+        ocr_pending,
+        current: String::new(),
+    });
 
     for chunk in tasks.chunks(chunk_size) {
         if cancel.load(Ordering::Relaxed) {
@@ -316,56 +349,58 @@ where
             });
         }
 
-        let outcomes: Vec<CompletedTask> = chunk
-            .par_iter()
-            .map(|task| {
-                let outcome = if cancel.load(Ordering::Relaxed) {
-                    TaskOutcome::RetryableError
-                } else if is_supported_ext(&task.ext) {
-                    match extract_document(&task.abs_path) {
-                        Ok(doc) => TaskOutcome::Text(doc),
-                        Err(reason) if reason.is_retryable() => TaskOutcome::RetryableError,
-                        Err(SkipReason::NoText) => {
-                            if config.ocr_enabled && task.ext == "pdf" {
-                                TaskOutcome::FilenameOnly(
-                                    EntryStatus::OcrPending,
-                                    Some("scanned PDF queued for OS-native OCR".into()),
-                                )
-                            } else {
-                                TaskOutcome::FilenameOnly(
-                                    EntryStatus::NoText,
-                                    Some(SkipReason::NoText.detail()),
-                                )
-                            }
+        let map_task = |task: &ExtractTask| {
+            let outcome = if cancel.load(Ordering::Relaxed) {
+                TaskOutcome::RetryableError
+            } else if is_supported_ext(&task.ext) {
+                match extract_document(&task.abs_path) {
+                    Ok(doc) => TaskOutcome::Text(doc),
+                    Err(reason) if reason.is_retryable() => TaskOutcome::RetryableError,
+                    Err(SkipReason::NoText) => {
+                        if config.ocr_enabled && task.ext == "pdf" {
+                            TaskOutcome::FilenameOnly(
+                                EntryStatus::OcrPending,
+                                Some("scanned PDF queued for OS-native OCR".into()),
+                            )
+                        } else {
+                            TaskOutcome::FilenameOnly(
+                                EntryStatus::NoText,
+                                Some(SkipReason::NoText.detail()),
+                            )
                         }
-                        Err(reason) => TaskOutcome::FilenameOnly(
-                            EntryStatus::Skipped,
-                            Some(reason.detail()),
-                        ),
                     }
-                } else if config.ocr_enabled && config.ocr_images && is_image_ext(&task.ext) {
-                    TaskOutcome::FilenameOnly(
-                        EntryStatus::OcrPending,
-                        Some("image queued for OS-native OCR".into()),
-                    )
-                } else {
-                    TaskOutcome::FilenameOnly(EntryStatus::FilenameOnly, None)
-                };
-
-                CompletedTask {
-                    task: ExtractTask {
-                        rel_path: task.rel_path.clone(),
-                        abs_path: task.abs_path.clone(),
-                        filename: task.filename.clone(),
-                        ext: task.ext.clone(),
-                        mtime_ns: task.mtime_ns,
-                        size_bytes: task.size_bytes,
-                        is_update: task.is_update,
-                    },
-                    outcome,
+                    Err(reason) => TaskOutcome::FilenameOnly(
+                        EntryStatus::Skipped,
+                        Some(reason.detail()),
+                    ),
                 }
-            })
-            .collect();
+            } else if config.ocr_enabled && config.ocr_images && is_image_ext(&task.ext) {
+                TaskOutcome::FilenameOnly(
+                    EntryStatus::OcrPending,
+                    Some("image queued for OS-native OCR".into()),
+                )
+            } else {
+                TaskOutcome::FilenameOnly(EntryStatus::FilenameOnly, None)
+            };
+
+            CompletedTask {
+                task: ExtractTask {
+                    rel_path: task.rel_path.clone(),
+                    abs_path: task.abs_path.clone(),
+                    filename: task.filename.clone(),
+                    ext: task.ext.clone(),
+                    mtime_ns: task.mtime_ns,
+                    size_bytes: task.size_bytes,
+                    is_update: task.is_update,
+                },
+                outcome,
+            }
+        };
+
+        let outcomes: Vec<CompletedTask> = match pool.as_ref() {
+            Some(p) => p.install(|| chunk.par_iter().map(map_task).collect()),
+            None => chunk.iter().map(map_task).collect(),
+        };
 
         if cancel.load(Ordering::Relaxed) {
             if committed_any {

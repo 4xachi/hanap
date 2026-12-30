@@ -136,6 +136,25 @@ class TestAppServer(unittest.TestCase):
                 self.assertEqual(found["data"]["total"], 1)
                 self.assertEqual(found["data"]["hits"][0]["filename"], "contract.txt")
 
+                fuzzy = post_json(
+                    "/api/search",
+                    {
+                        "query": "clausse",
+                        "exts": ["txt"],
+                        "mode": "fuzzy",
+                        "sort": "newest",
+                        "modified_days": 30,
+                        "offset": 0,
+                        "limit": 20,
+                    },
+                )
+                self.assertTrue(fuzzy["ok"])
+                self.assertEqual(fuzzy["data"]["total"], 1)
+
+                skipped = post_json("/api/skipped", {})
+                self.assertTrue(skipped["ok"])
+                self.assertIsInstance(skipped["data"], list)
+
                 doc = post_json("/api/document", {"rel_path": "contract.txt"})
                 self.assertTrue(doc["ok"])
                 self.assertIn("<script>&clauses", doc["data"]["body"])

@@ -334,3 +334,34 @@ fn handles_corrupt_docx_unsupported_oversized_and_utf8_cap() {
     let truncated = extract_text_with_limits(&utf8, 100, 5).unwrap();
     assert_eq!(truncated, "éé");
 }
+
+#[test]
+fn parallel_pdf_sync_does_not_deadlock_rayon_pool() {
+    let docs = tempdir().unwrap();
+    let store = tempdir().unwrap();
+    for i in 0..20 {
+        let path = docs.path().join(format!("doc_{i:02}.pdf"));
+        fs::write(
+            &path,
+            build_minimal_pdf(&[
+                &format!("BT /F1 12 Tf 72 720 Td (Estrada clause page one doc {i}) Tj ET"),
+                &format!("BT /F1 12 Tf 72 720 Td (Followup details page two doc {i}) Tj ET"),
+            ]),
+        )
+        .unwrap();
+    }
+
+    let index = hanap_core::index::SearchIndex::open_or_create(store.path()).unwrap();
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let started = std::time::Instant::now();
+    let summary =
+        hanap_core::sync::sync_folder(docs.path(), store.path(), &index, &cancel, |_| {}).unwrap();
+
+    assert_eq!(summary.indexed, 20);
+    assert_eq!(summary.skipped, 0);
+    assert!(
+        started.elapsed().as_secs_f64() < 5.0,
+        "parallel PDF sync took too long (possible Rayon deadlock): {:?}",
+        started.elapsed()
+    );
+}

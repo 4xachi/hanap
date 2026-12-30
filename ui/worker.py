@@ -177,11 +177,32 @@ class HanapWorker:
     def reindex(self) -> int:
         return self._send({"op": "reindex"})
 
-    def search(self, query: str, exts: list[str] | None = None, limit: int = 50) -> int:
-        return self._send(
-            {"op": "search", "query": query, "exts": list(exts or []), "limit": limit},
-            is_search=True,
-        )
+    def search(
+        self,
+        query: str,
+        exts: list[str] | None = None,
+        limit: int = 50,
+        *,
+        modified_days: int | None = None,
+        mode: str = "normal",
+        sort: str = "relevance",
+        offset: int = 0,
+    ) -> int:
+        payload: dict[str, Any] = {
+            "op": "search",
+            "query": query,
+            "exts": list(exts or []),
+            "mode": mode,
+            "sort": sort,
+            "limit": limit,
+            "offset": offset,
+        }
+        if modified_days is not None:
+            payload["modified_days"] = modified_days
+        return self._send(payload, is_search=True)
+
+    def skipped_files(self) -> int:
+        return self._send({"op": "skipped_files"})
 
     def get_document(self, rel_path: str) -> int:
         return self._send({"op": "get_document", "rel_path": rel_path})

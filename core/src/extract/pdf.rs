@@ -2,18 +2,19 @@ use super::{ExtractedDoc, SectionSpan, SkipReason};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-const PDF_TIMEOUT_SECS: u64 = 15;
+const PDF_TIMEOUT_SECS: u64 = 8;
 
 /// Extract PDF text per-page via `lopdf` (for page coordinates), falling back to `pdf-extract`.
 /// Runs on a bounded timeout thread so a pathological PDF can never hang an indexing worker.
 pub fn extract(path: &Path) -> Result<ExtractedDoc, SkipReason> {
     let bytes = std::fs::read(path).map_err(|e| SkipReason::IoError(e.to_string()))?;
+    let deadline = Instant::now() + Duration::from_secs(PDF_TIMEOUT_SECS);
 
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let outcome = catch_unwind(AssertUnwindSafe(|| extract_from_bytes(&bytes)));
+        let outcome = catch_unwind(AssertUnwindSafe(|| extract_from_bytes(&bytes, deadline)));
         let mapped = match outcome {
             Ok(res) => res,
             Err(_) => Err(SkipReason::Corrupt("pdf parser panicked".into())),
@@ -30,7 +31,7 @@ pub fn extract(path: &Path) -> Result<ExtractedDoc, SkipReason> {
     }
 }
 
-fn extract_from_bytes(bytes: &[u8]) -> Result<ExtractedDoc, SkipReason> {
+fn extract_from_bytes(bytes: &[u8], deadline: Instant) -> Result<ExtractedDoc, SkipReason> {
     if let Ok(doc) = lopdf::Document::load_mem(bytes) {
         if doc.is_encrypted() {
             return Err(SkipReason::Encrypted);
@@ -41,6 +42,9 @@ fn extract_from_bytes(bytes: &[u8]) -> Result<ExtractedDoc, SkipReason> {
         let mut out = String::new();
         let mut sections = Vec::new();
         for pnum in page_nums {
+            if Instant::now() >= deadline {
+                break;
+            }
             let Ok(text) = doc.extract_text(&[pnum]) else {
                 continue;
             };
@@ -67,6 +71,10 @@ fn extract_from_bytes(bytes: &[u8]) -> Result<ExtractedDoc, SkipReason> {
                 truncated: false,
             });
         }
+    }
+
+    if Instant::now() >= deadline {
+        return Err(SkipReason::Timeout);
     }
 
     match pdf_extract::extract_text_from_mem(bytes) {
