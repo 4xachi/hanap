@@ -1,109 +1,211 @@
+<div align="center">
+
 # Hanap
 
-Hanap ("search" in Filipino) works like Ctrl+F across an entire folder. Point it at a directory on your machine, let it index the text inside your files once, and search through everything offline with highlighted snippets in a few milliseconds.
+Ctrl+F for your entire folder. Offline full-text search across PDFs, Office files, and scans in under 10 ms.
 
-Windows Search frequently skips text inside PDFs and Office files, and older desktop tools like DocFetcher tend to drag once a folder grows past a few thousand documents. Hanap keeps a Rust `tantivy` search index warm in memory and pairs it with a lightweight desktop window built using only the Python standard library. Nothing leaves your computer.
+[![CI](https://github.com/4xachi/hanap/actions/workflows/ci.yml/badge.svg)](https://github.com/4xachi/hanap/actions/workflows/ci.yml)
+![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
+![Binary: 9.93 MB](https://img.shields.io/badge/binary-9.93%20MB-2ea44f.svg)
+![Search p95: 8.38 ms](https://img.shields.io/badge/50k%20docs%20p95-8.38%20ms-orange.svg)
+![OCR: 0 MB download](https://img.shields.io/badge/OCR-0%20MB%20download-6e56cf.svg)
 
-## Who this is for
+[Quick start](#quick-start) · [What makes it different](#what-makes-it-different) · [CLI and MCP](#use-it-from-the-terminal-or-with-ai-agents) · [How it compares](#how-hanap-compares) · [Benchmarks](#benchmarks)
 
-If your work lives inside nested folders of documents, opening files one by one gets old fast. Typical ways people use Hanap:
+</div>
 
-- Searching legal or contract folders for an exact clause like `"force majeure"` or `"liquidated damages"`, while filtering out drafts with `-draft`.
-- Digging through hundreds of saved PDFs, thesis drafts, and markdown notes to find where a citation or method was mentioned.
-- Tracking down a vendor name, invoice number, or figure buried inside `.xlsx` spreadsheets or `.pptx` slide decks.
-- Filtering local logs, CSV exports, JSON configs, and `.txt` notes without setting up a separate search tool or uploading files anywhere.
+You know a clause, invoice number, or quote sits somewhere inside 400 PDFs, Word docs, and spreadsheets. Windows Search misses half your file contents. Everything finishes filenames in an instant and stalls when reading inside files. Older desktop indexers ask for Java or drag once a folder grows past a few thousand documents.
+
+Hanap ("search" in Filipino) fixes that with one 9.93 MB Rust binary (`hanap.exe`) that ships a native desktop window, a CLI, and a local MCP server. You do not need Python, Java, a browser install, or a model download. Nothing leaves your machine.
+
+```text
+> hanap search "\"force majeure\" -draft"
+
+3 hits in 2.41 ms
+  C:\Docs\Contracts\master_services_2025.pdf [p. 14]
+    ...neither party shall be liable for delays caused by force majeure events...
+  C:\Docs\Finance\q4_vendor_review.xlsx [Sheet "Summary"]
+    ...force majeure contingency reserve approved for regional suppliers...
+  C:\Docs\Board\annual_update.pptx [Slide 7 · Notes]
+    ...remind legal to verify the updated force majeure notice window...
+```
+
+*(Example output format from `hanap search`, which prints exact page, sheet, and slide coordinates alongside matching excerpts.)*
 
 ## Quick start
-
-You need a Rust toolchain (`cargo`) and Python 3. No `pip install` is required. On Windows (and anywhere Chrome, Edge, or Brave is installed), Hanap opens in a standalone app window with no browser tabs or address bar. Pass `--tk` if you want the older `tkinter` window instead.
 
 ```powershell
 git clone https://github.com/4xachi/hanap.git
 cd hanap
 
-# Build the Rust worker once in release mode
 cargo build --release --manifest-path core/Cargo.toml
-
-# Launch Hanap
-python -m ui
+.\core\target\release\hanap.exe
 ```
 
-Two optional environment variables let you override paths:
+Prebuilt binaries are configured to publish on GitHub Releases when tagged. If you prefer the older Python standard-library fallback UI, run `python -m ui` (or `python -m ui --tk` for `tkinter`).
 
-- `HANAP_CORE_BIN` points to a custom `hanap-core` binary location.
-- `HANAP_INDEX_BASE` sets where per-folder indexes are stored.
+Two optional environment variables control paths: `HANAP_INDEX_BASE` moves index stores and workspace config (defaults to `%LOCALAPPDATA%\hanap\indexes` on Windows), and `HANAP_CORE_BIN` points the Python fallback at a custom binary.
 
-## Using Hanap
+## What makes it different
 
-Click the folder picker in the top bar (or the button on the start screen) and select any local directory. Hanap remembers your last ten folders in the dropdown and checks them incrementally on open, so files whose modification time and size did not change are skipped completely.
+### Press `Alt+Space`, search everywhere
 
-You can filter by format using the tabs (`All`, `PDF`, `DOCX`, `XLSX`, `PPTX`, `Text`). Queries match all words by default, support exact phrases inside double quotes (`"force majeure"`), and exclude words with a leading minus (`contract -draft`). Partial syntax like an unclosed quote while you are still typing is parsed leniently so the UI stays quiet instead of throwing errors.
+Drag one or more folders onto the window or click `+` next to Folders. Hanap tracks them as workspaces and runs a debounced background file watcher (`notify`) so new, edited, and deleted files stay in sync without manual clicks.
 
-Keyboard shortcuts and mouse actions:
+Queries match all words by default and fold diacritics, so `cafe` finds `café`. As you type, the trailing word also matches prefixes. You can mix exact phrases (`"force majeure"`), exclusions (`contract -draft`), and inline directives (`ext:pdf`, `path:contracts`, `modified:7d`, `size:>1mb`), or switch modes between `Std`, `Fuzzy` (1-edit typo tolerance), and `.*` (regex with inline syntax warnings).
 
-- `Ctrl+F` or `Ctrl+K` focuses the search box and selects all text.
-- `Escape` closes an open menu or clears the query.
-- `Up` and `Down` move through search hits.
-- `Enter` or double-click opens the selected file in your default OS app.
-- Right-click opens a menu to open the file, reveal it in Explorer, or copy its full path.
-- `Ctrl+Shift+D` toggles light and dark themes.
-- `Re-index` refreshes the current folder on demand, and switches to `Cancel` while a sync is running.
+Format counts in the left rail come straight from Tantivy across every match in the index. Filter by modification date (`Any time`, `Past 7 days`, `Past 30 days`, `Past year`), sort by `Relevance`, `Newest`, `Largest`, or `Name`, and page through long result sets with `Load more`.
 
-Cancelling a sync rolls back uncommitted writes, leaving the previous index intact.
+### Exact page, sheet, and slide citations
 
-## Supported formats and v1 limits
+Search hits tell you *where* inside a file the match sits: `p. 14` in a PDF, `Sheet "Q4"` in a spreadsheet, or `Slide 7 · Notes` in a deck. Inside the reader pane, jump pills let you hop straight between sections, and `F3` / `Shift+F3` steps through every hit.
 
-Hanap indexes `.pdf` (text-based via `pdf-extract`), `.docx` and `.pptx` (zip + streaming XML), `.xlsx` (`calamine`), and plain text files (`.txt`, `.md`, `.csv`, `.json`, `.log`). It ignores `.git`, `node_modules`, `target`, `__pycache__`, and system recycle folders by default.
+Click `Copy Quote` to grab the excerpt around your active `F3` match along with its filename and section label. Click `Export` in the top bar to save results as CSV or Markdown. Click the status text in the bottom bar to inspect skipped, no-text, and OCR-pending files with the exact reason for each.
 
-A few deliberate limits keep v1 small and reliable:
+### Scanned PDFs and screenshots with zero model downloads
 
-- There is no OCR for scanned or image-only PDFs. If a PDF yields no extractable text, Hanap skips it from body search and counts it under "no text" in the status bar.
-- Corrupt, encrypted, binary (NUL-heavy), and oversized files (over 50 MB) are skipped and counted instead of crashing the indexer. Extracted body text is capped at 2 MB per file so one huge log file does not bloat the index.
-- There is no background file watcher yet. Changes made outside Hanap show up the next time you open the folder or click `Re-index`.
-- Legacy binary Office formats (`.doc`, `.xls`, `.ppt`) are not supported.
-- Files stay untouched. Index stores live in OS app-data (`%LOCALAPPDATA%\hanap\indexes\<folder-id>` on Windows), so Hanap never drops hidden folders into your OneDrive, Dropbox, or shared drives.
+Hanap indexes in two passes so normal files are searchable immediately:
 
-## How it works
+1. Pass 1 walks folders in parallel, pulls embedded text, and indexes filenames for every file in the directory.
+2. Pass 2 picks up scanned PDFs and, when enabled, images (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.tif`, `.tiff`) in the background. On Windows it uses built-in WinRT OCR (`Windows.Data.Pdf` and `Windows.Media.Ocr`), which requires no external weights or setup. On macOS and Linux it falls back to `tesseract` if installed on `PATH`.
 
-Hanap runs as two small processes:
+## Use it from the terminal or with AI agents
 
-1. `hanap-core serve` (Rust) walks the folder, extracts text in parallel with Rayon, updates a Tantivy index and JSON manifest incrementally, and keeps Tantivy's `IndexReader` warm in RAM. It talks over newline-delimited JSON on `stdin`/`stdout`, with diagnostic logs restricted to `stderr`. Reads stay responsive even while a sync is running on a background thread.
-2. `ui/` (Python stdlib only) serves a single offline HTML/CSS/JS interface from `127.0.0.1` on an ephemeral port using `ThreadingHTTPServer`, pushes sync progress over Server-Sent Events, and opens the UI in a standalone Chromium `--app` window with its own profile directory. If you pass `--tk`, it runs the fallback `tkinter` window directly against the same Rust worker.
+The same binary runs cleanly in scripts and CI:
 
-The Python layer has zero third-party dependencies, so it works cleanly on Python 3.15 without compiled wheel issues.
+```powershell
+# Index a folder (add --ocr for scanned PDFs, --images for screenshots and photos)
+hanap index C:\Users\You\Documents --ocr
 
-## Benchmark
+# Search across indexed folders
+hanap search "force majeure" --ext pdf --limit 20
+hanap search indemnity --folder C:\Users\You\Contracts --sort newest --json
+hanap search indemnty --fuzzy
+hanap search "inv-[0-9]{4}" --regex
 
-Measured on Windows with `cargo run --release --example bench_50k --manifest-path core/Cargo.toml`:
+# Check workspaces, document counts, OCR queue, and skipped files
+hanap status
+hanap status --json
+```
+
+`hanap serve` keeps the legacy newline-delimited JSON worker protocol alive for the Python fallback UI.
+
+### Connect Claude Desktop, Cursor, Antigravity, or Codex
+
+Point your MCP client at `hanap mcp` and give local AI assistants millisecond search over your PDFs, spreadsheets, and notes with exact page citations and zero cloud uploads or vector database setup:
+
+```json
+{
+  "mcpServers": {
+    "hanap": {
+      "command": "C:\\path\\to\\hanap.exe",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Four tools are exposed over stdio JSON-RPC 2.0:
+
+- `search_documents` queries indexed folders with optional `workspace`, `exts`, `modified_days`, `mode` (`normal`, `fuzzy`, `regex`), and `limit`, returning page, sheet, or slide citations and format facets.
+- `read_document_section` reads extracted text, section coordinates, and citation info for an indexed file by `rel_path` (optional `workspace`, `max_chars`).
+- `list_workspaces` returns configured folders, document counts, and OCR status.
+- `index_status` lists skipped, no-text, and OCR-pending files with reasons.
+
+## How Hanap compares
+
+| Feature | Hanap | Windows Search | Everything | DocFetcher | ripgrep / rga |
+| --- | --- | --- | --- | --- | --- |
+| Offline full-text search | Yes | Partial (misses many file bodies) | Filename index; content scans disk | Yes | Yes (scans on each run) |
+| PDF and Office text | Yes (`.docx`/`.pptx`/`.xlsx`/`.xls`/`.ods`/`.odt`/`.odp`) | Unreliable | No content index | Yes (Java) | Via adapters (`rga`) |
+| Page, sheet, and slide citations | Yes | No | No | Partial | Line/page text only |
+| Scanned PDF and image OCR | Built-in OS WinRT (0 MB download) | No | No | No | Optional external Tesseract |
+| Single native binary | Yes (9.93 MB on Windows) | OS component | Yes | Requires JVM | Yes (CLI only) |
+| Desktop UI and MCP server | Both included | OS search box | GUI + CLI | GUI only | CLI only |
+
+## Benchmarks
+
+Measured on Windows x64 with `cargo run --release --example bench_50k --manifest-path core/Cargo.toml`:
 
 | Metric | Result |
 | --- | --- |
-| Documents indexed | 50,000 synthetic files across all 9 extensions (~40 words each) |
-| Indexing time | 0.26 s (189,831 docs/sec) |
-| Index store size | 7.69 MB |
-| Warm search `p50` (100 queries, top 50 + snippets) | 0.54 ms |
-| Warm search `p95` | 0.96 ms (target: under 10 ms) |
-| Warm search `p99` | 1.06 ms |
-| Warm search `max` | 1.08 ms |
+| Release binary size (`hanap.exe`) | 9.93 MB |
+| Documents indexed | 50,000 synthetic files across 9 extensions |
+| Indexing time | 0.66 s (75,978 docs/sec) |
+| Index store size | 9.79 MB |
+| Warm search `p50` (100 queries, top 50 + snippets + facets) | 5.75 ms |
+| Warm search `p95` | 8.38 ms (target: under 10.0 ms) |
+| Warm search `p99` | 8.82 ms |
+| Warm search `max` | 8.96 ms |
 
-Short synthetic documents index much faster and compress smaller than multi-page PDFs or large Word files, so real folders take longer on the very first sync. Subsequent opens only re-read files that changed.
+Short synthetic files index faster and compress smaller than multi-page PDFs or large Office decks. First-time indexing on a real archive takes longer depending on file size and PDF complexity, and later runs touch only changed files.
 
-## Tests
+<details>
+<summary>Supported formats and guardrails</summary>
+
+Pass 1 extracts embedded text from:
+
+- PDF (`.pdf`, per-page extraction with a 15-second per-file timeout guard)
+- Word and OpenDocument text (`.docx` body, tables, headers, footers, footnotes, comments; `.odt`)
+- Slides (`.pptx` slides, speaker notes, comments; `.odp`)
+- Spreadsheets (`.xlsx`, `.xls`, `.xlsb`, `.ods`)
+- Other documents and mail (`.rtf`, `.epub`, `.eml`, `.html`, `.htm`)
+- Plain text, data, and logs (`.txt`, `.md`, `.csv`, `.tsv`, `.json`, `.log`, `.xml`, `.yaml`, `.yml`, `.toml`, with UTF-8, UTF-16LE, and Windows-1252 decoding)
+
+Every other file in a watched folder is still indexed by filename. Hanap honors `.gitignore` and `.hanapignore` and skips `.git`, `node_modules`, `target`, `__pycache__`, `$Recycle.Bin`, and `System Volume Information`.
+
+Corrupt, password-protected, oversized (over 50 MB), and locked files are skipped with a typed reason and listed in the status drawer instead of crashing the indexer. Extracted body text caps at 2 MB per file. Index stores live in OS app-data so Hanap never drops hidden folders inside OneDrive, Dropbox, or shared drives.
+
+</details>
+
+<details>
+<summary>Keyboard shortcuts</summary>
+
+- `Alt+Space` toggles window visibility from anywhere in the OS.
+- `Ctrl+F` or `Ctrl+K` focuses the search box and selects all text.
+- `Ctrl+B` toggles the left sidebar.
+- `Ctrl+Shift+D` toggles light and dark themes.
+- `Up` and `Down` move through search hits.
+- `F3` and `Shift+F3` step through matches inside the reader pane.
+- `Enter` opens the selected file in your default OS app.
+- `Escape` closes menus and drawers, or clears the query.
+
+Right-click any result to open it, reveal it in Explorer, or copy its full path.
+
+</details>
+
+<details>
+<summary>Tests and project layout</summary>
 
 ```powershell
-# Rust unit tests, extractor contract tests, Tantivy sync/search tests, and NDJSON worker tests
+# Rust unit tests, extractors, WinRT OCR contract, watcher, CLI, MCP, and worker protocol
 cargo test --manifest-path core/Cargo.toml
-
-# Python client, stale-response filtering, crash recovery, HTTP server, and config tests
-python -m unittest discover -s ui/tests -v
 
 # 50,000-document warm search benchmark (release build)
 cargo run --release --example bench_50k --manifest-path core/Cargo.toml
-```
 
-## Project layout
+# Optional Python compatibility tests against hanap.exe
+$env:HANAP_CORE_BIN = "core/target/release/hanap.exe"
+python -m unittest discover -s ui/tests -v
+```
 
 ```text
-core/   Rust crate (hanap-core): extractors, manifest diff, Tantivy index, NDJSON worker, tests, bench_50k
-ui/     Python stdlib package: worker client, config, local HTTP/SSE server, offline web UI, tkinter fallback
+core/                 Rust crate (hanap-core) and single binary (hanap)
+  src/extract/        PDF, OOXML, spreadsheets, ODF, EPUB, RTF, EML, plain text
+  src/index.rs        Tantivy v2 schema, facets, directives, fuzzy/regex, sorting
+  src/sync.rs         ignore-aware walker, incremental commits, Pass 1 sync
+  src/workspace.rs    Multi-folder workspaces and debounced notify watcher
+  src/ocr.rs          WinRT PDF/image OCR (Windows) and tesseract fallback
+  src/gui.rs          tao + wry native WebView window, IPC, Alt+Space hotkey
+  src/cli.rs          search, index, and status subcommands
+  src/mcp.rs          Local stdio JSON-RPC 2.0 MCP server
+ui/web/index.html     Offline single-file UI embedded into hanap via include_str!
+ui/                   Optional Python stdlib fallback (HTTP/SSE and tkinter)
+.github/workflows/    CI and release build workflows
 ```
+
+</details>
+
+## License
+
+MIT. See [LICENSE](LICENSE).

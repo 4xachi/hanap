@@ -1,4 +1,5 @@
-use crate::index::SearchIndex;
+use crate::index::{SearchIndex, SearchMode, SearchOptions, SortBy};
+use crate::manifest::Manifest;
 use crate::paths::{canonicalize_folder, folder_id, index_store_dir};
 use crate::sync::sync_folder;
 use serde::{Deserialize, Serialize};
@@ -25,11 +26,22 @@ enum Request {
         #[serde(default)]
         exts: Vec<String>,
         #[serde(default)]
+        modified_days: Option<u64>,
+        #[serde(default)]
+        mode: SearchMode,
+        #[serde(default)]
+        sort: SortBy,
+        #[serde(default)]
         limit: usize,
+        #[serde(default)]
+        offset: usize,
     },
     GetDocument {
         id: u64,
         rel_path: String,
+    },
+    SkippedFiles {
+        id: u64,
     },
     CancelIndex {
         id: u64,
@@ -214,13 +226,11 @@ impl WorkerState {
     }
 
     fn spawn_sync(&mut self, out: OutputWriter) {
-        let Some(folder_path) = self.folder_path.clone() else {
-            return;
-        };
-        let Some(store_dir) = self.store_dir.clone() else {
-            return;
-        };
-        let Some(index) = self.index.clone() else {
+        let (Some(folder_path), Some(store_dir), Some(index)) = (
+            self.folder_path.clone(),
+            self.store_dir.clone(),
+            self.index.clone(),
+        ) else {
             return;
         };
 
@@ -263,7 +273,6 @@ impl WorkerState {
 }
 
 /// Run the persistent NDJSON Worker loop on stdin/stdout.
-/// All protocol output goes exclusively to stdout; diagnostics go strictly to stderr.
 pub fn run_stdio_worker() -> io::Result<()> {
     let out = OutputWriter::new();
     let mut state = WorkerState::new();
@@ -308,13 +317,27 @@ pub fn run_stdio_worker() -> io::Result<()> {
                 id,
                 query,
                 exts,
+                modified_days,
+                mode,
+                sort,
                 limit,
+                offset,
             } => {
                 let Some(index) = state.index.as_ref() else {
                     out.send_err(id, started, "no_folder_open", "No folder is currently open")?;
                     continue;
                 };
-                match index.search(&query, &exts, limit) {
+                let opts = SearchOptions {
+                    query,
+                    exts,
+                    modified_days,
+                    mode,
+                    sort,
+                    limit,
+                    offset,
+                    ..Default::default()
+                };
+                match index.search_with_options(&opts) {
                     Ok(result) => out.send_ok(id, started, result)?,
                     Err(err) => out.send_err(id, started, "index_error", err.to_string())?,
                 }
@@ -334,6 +357,14 @@ pub fn run_stdio_worker() -> io::Result<()> {
                     )?,
                     Err(err) => out.send_err(id, started, "index_error", err.to_string())?,
                 }
+            }
+            Request::SkippedFiles { id } => {
+                let (Some(store_dir), Some(folder_path)) = (&state.store_dir, &state.folder_path) else {
+                    out.send_err(id, started, "no_folder_open", "No folder is currently open")?;
+                    continue;
+                };
+                let manifest = Manifest::load(&store_dir.join("manifest.json"), &folder_path.to_string_lossy());
+                out.send_ok(id, started, manifest.skipped_entries())?;
             }
             Request::CancelIndex { id } => {
                 if let Some(sync) = state.active_sync.as_ref() {
@@ -401,7 +432,6 @@ fn handle_open_folder(
         Err(err) => return out.send_err(id, started, "io_error", err.to_string()),
     };
 
-    // Stop any active sync and release previous IndexWriter before switching folders.
     state.cancel_and_join();
     state.index = None;
 

@@ -1,6 +1,11 @@
+pub mod cli;
 pub mod extract;
+pub mod gui;
 pub mod index;
 pub mod manifest;
+pub mod mcp;
+pub mod ocr;
 pub mod paths;
 pub mod protocol;
 pub mod sync;
+pub mod workspace;

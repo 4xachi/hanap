@@ -49,7 +49,7 @@ fn worker_protocol_end_to_end_lifecycle() {
     .unwrap();
     fs::write(docs.path().join("memo.md"), "Board memo on indemnity.").unwrap();
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_hanap-core"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hanap"))
         .arg("serve")
         .env("HANAP_INDEX_BASE", index_base.path())
         .stdin(Stdio::piped())

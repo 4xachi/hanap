@@ -4,12 +4,14 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::Path;
 
-pub const MANIFEST_VERSION: u32 = 1;
+pub const MANIFEST_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EntryStatus {
     Ok,
+    FilenameOnly,
+    OcrPending,
     NoText,
     Skipped,
 }
@@ -19,6 +21,10 @@ pub struct ManifestEntry {
     pub mtime_ns: u64,
     pub size_bytes: u64,
     pub status: EntryStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skip_reason: Option<String>,
+    #[serde(default)]
+    pub ocr_done: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -26,6 +32,13 @@ pub struct Manifest {
     pub version: u32,
     pub folder: String,
     pub entries: BTreeMap<String, ManifestEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SkippedFileInfo {
+    pub rel_path: String,
+    pub status: EntryStatus,
+    pub reason: String,
 }
 
 #[derive(Debug, Default)]
@@ -70,9 +83,37 @@ impl Manifest {
         file.sync_all()?;
         drop(file);
 
-        // std::fs::rename replaces atomically on Unix and on Windows (since Rust std uses MoveFileExW).
         fs::rename(&tmp_path, path)?;
         Ok(())
+    }
+
+    pub fn skipped_entries(&self) -> Vec<SkippedFileInfo> {
+        self.entries
+            .iter()
+            .filter(|(_, e)| {
+                matches!(
+                    e.status,
+                    EntryStatus::NoText | EntryStatus::Skipped | EntryStatus::OcrPending
+                )
+            })
+            .map(|(rel_path, e)| SkippedFileInfo {
+                rel_path: rel_path.clone(),
+                status: e.status,
+                reason: e.skip_reason.clone().unwrap_or_else(|| match e.status {
+                    EntryStatus::OcrPending => "queued for OS-native OCR".into(),
+                    EntryStatus::NoText => "no extractable text (scanned or empty)".into(),
+                    _ => "skipped".into(),
+                }),
+            })
+            .collect()
+    }
+
+    pub fn ocr_pending_paths(&self) -> Vec<String> {
+        self.entries
+            .iter()
+            .filter(|(_, e)| e.status == EntryStatus::OcrPending && !e.ocr_done)
+            .map(|(k, _)| k.clone())
+            .collect()
     }
 }
 

@@ -18,14 +18,13 @@ def find_core_binary() -> Path:
     if env_override:
         return Path(env_override)
     repo_root = Path(__file__).resolve().parent.parent
-    exe_name = "hanap-core.exe" if sys.platform == "win32" else "hanap-core"
-    release = repo_root / "core" / "target" / "release" / exe_name
-    if release.exists():
-        return release
-    debug = repo_root / "core" / "target" / "debug" / exe_name
-    if debug.exists():
-        return debug
-    return release
+    names = ("hanap.exe", "hanap-core.exe") if sys.platform == "win32" else ("hanap", "hanap-core")
+    for profile in ("release", "debug"):
+        for name in names:
+            cand = repo_root / "core" / "target" / profile / name
+            if cand.exists():
+                return cand
+    return repo_root / "core" / "target" / "release" / names[0]
 
 
 class HanapWorker:

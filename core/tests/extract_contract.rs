@@ -1,4 +1,6 @@
-use hanap_core::extract::{extract_text, extract_text_with_limits, SkipReason};
+use hanap_core::extract::{
+    extract_document, extract_text, extract_text_with_limits, ExtractedDoc, SkipReason,
+};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
@@ -17,23 +19,38 @@ fn write_zip(path: &Path, entries: &[(&str, &str)]) {
     zip.finish().unwrap();
 }
 
-/// Build a valid minimal PDF 1.4 with accurate byte-offset xref table.
-fn build_minimal_pdf(content_stream: &str) -> Vec<u8> {
+/// Build a valid minimal PDF 1.4 with one or more text pages and accurate byte-offset xref table.
+fn build_minimal_pdf(pages: &[&str]) -> Vec<u8> {
     let mut buf = Vec::new();
     buf.extend_from_slice(b"%PDF-1.4\n");
 
-    let mut offsets = vec![0usize];
-    let objects = vec![
-        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n".to_string(),
-        "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n".to_string(),
-        "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n".to_string(),
-        format!(
-            "4 0 obj\n<< /Length {} >>\nstream\n{content_stream}\nendstream\nendobj\n",
-            content_stream.len()
-        ),
-        "5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n".to_string(),
-    ];
+    let mut objects: Vec<String> = Vec::new();
+    // 1: Catalog, 2: Pages, 3: Font, then (Page, Content) pairs starting at 4.
+    let mut kids = Vec::new();
+    for i in 0..pages.len() {
+        kids.push(format!("{} 0 R", 4 + i * 2));
+    }
+    objects.push("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n".to_string());
+    objects.push(format!(
+        "2 0 obj\n<< /Type /Pages /Kids [{}] /Count {} >>\nendobj\n",
+        kids.join(" "),
+        pages.len()
+    ));
+    objects.push("3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n".to_string());
 
+    for (i, stream) in pages.iter().enumerate() {
+        let page_id = 4 + i * 2;
+        let content_id = page_id + 1;
+        objects.push(format!(
+            "{page_id} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {content_id} 0 R /Resources << /Font << /F1 3 0 R >> >> >>\nendobj\n"
+        ));
+        objects.push(format!(
+            "{content_id} 0 obj\n<< /Length {} >>\nstream\n{stream}\nendstream\nendobj\n",
+            stream.len()
+        ));
+    }
+
+    let mut offsets = vec![0usize];
     for obj in &objects {
         offsets.push(buf.len());
         buf.extend_from_slice(obj.as_bytes());
@@ -115,7 +132,7 @@ fn write_minimal_xlsx(path: &Path) {
 }
 
 #[test]
-fn extracts_plain_text_formats_and_unicode() {
+fn extracts_plain_text_formats_utf16_and_unicode() {
     let dir = tempdir().unwrap();
     let cases = [
         ("note.txt", "\u{feff}Kumusta mundo — force majeure clause"),
@@ -123,6 +140,7 @@ fn extracts_plain_text_formats_and_unicode() {
         ("data.csv", "name,city\nAna,Manila"),
         ("meta.json", r#"{"clause":"indemnity"}"#),
         ("app.log", "INFO started hanap worker"),
+        ("page.html", "<html><style>.x{color:red}</style><script>alert(1)</script><body><h1>Contract Header</h1><p>Arbitration &amp; notice</p></body></html>"),
     ];
 
     for (name, content) in cases {
@@ -130,39 +148,73 @@ fn extracts_plain_text_formats_and_unicode() {
         fs::write(&p, content).unwrap();
         let text = extract_text(&p).unwrap();
         assert!(!text.starts_with('\u{feff}'), "BOM should be stripped for {name}");
-        assert!(text.contains(content.trim_start_matches('\u{feff}')));
+        if name == "page.html" {
+            assert!(text.contains("Contract Header") && text.contains("Arbitration & notice"));
+            assert!(!text.contains("alert(1)") && !text.contains("color:red"));
+        } else {
+            assert!(text.contains(content.trim_start_matches('\u{feff}')));
+        }
     }
 
+    // UTF-16LE with BOM (common Windows log/CSV export) must NOT be rejected as binary.
+    let utf16_path = dir.path().join("winlog.txt");
+    let mut bytes = vec![0xFFu8, 0xFE];
+    for ch in "UTF16 invoice 1042".encode_utf16() {
+        bytes.extend_from_slice(&ch.to_le_bytes());
+    }
+    fs::write(&utf16_path, bytes).unwrap();
+    assert!(extract_text(&utf16_path).unwrap().contains("UTF16 invoice 1042"));
+
+    // Genuine NUL-filled binary must still be rejected as corrupt.
     let bin = dir.path().join("binary.txt");
     fs::write(&bin, [0u8; 64]).unwrap();
     assert!(matches!(extract_text(&bin), Err(SkipReason::Corrupt(_))));
 }
 
 #[test]
-fn extracts_docx_text_with_paragraph_breaks() {
+fn extracts_docx_full_xml_tables_headers_footnotes_and_comments() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("contract.docx");
     write_zip(
         &path,
-        &[(
-            "word/document.xml",
-            r#"<w:document><w:body>
+        &[
+            (
+                "word/document.xml",
+                r#"<w:document><w:body>
 <w:p><w:r><w:t>Force</w:t></w:r><w:r><w:t> majeure</w:t></w:r></w:p>
+<w:tbl><w:tr><w:tc><w:p><w:r><w:t>ItemAlpha</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>AmountBeta</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
 <w:p><w:r><w:t>Section &amp; 4</w:t></w:r></w:p>
 </w:body></w:document>"#,
-        )],
+            ),
+            (
+                "word/header1.xml",
+                r#"<w:hdr><w:p><w:r><w:t>ConfidentialHeaderToken</w:t></w:r></w:p></w:hdr>"#,
+            ),
+            (
+                "word/footnotes.xml",
+                r#"<w:footnotes><w:footnote><w:p><w:r><w:t>FootnoteClauseToken</w:t></w:r></w:p></w:footnote></w:footnotes>"#,
+            ),
+            (
+                "word/comments.xml",
+                r#"<w:comments><w:comment><w:p><w:r><w:t>CounselCommentToken</w:t></w:r></w:p></w:comment></w:comments>"#,
+            ),
+        ],
     );
 
-    let text = extract_text(&path).unwrap();
-    assert!(text.contains("Force majeure"), "got: {text:?}");
-    assert!(text.contains("Section & 4"), "got: {text:?}");
-    let p1 = text.find("Force majeure").unwrap();
-    let p2 = text.find("Section & 4").unwrap();
-    assert!(p1 < p2);
+    let doc = extract_document(&path).unwrap();
+    assert!(doc.body.contains("Force majeure"));
+    assert!(doc.body.contains("ItemAlpha\tAmountBeta") || doc.body.contains("ItemAlpha\nAmountBeta"), "table cells must not glue: {:?}", doc.body);
+    assert!(doc.body.contains("Section & 4"));
+    assert!(doc.body.contains("ConfidentialHeaderToken"));
+    assert!(doc.body.contains("FootnoteClauseToken"));
+    assert!(doc.body.contains("CounselCommentToken"));
+
+    let pos_fn = doc.body.find("FootnoteClauseToken").unwrap();
+    assert_eq!(ExtractedDoc::section_at(&doc.sections, pos_fn), Some("Footnotes"));
 }
 
 #[test]
-fn extracts_pptx_slides_in_numeric_order() {
+fn extracts_pptx_slides_and_speaker_notes_in_numeric_order() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("deck.pptx");
     write_zip(
@@ -176,38 +228,81 @@ fn extracts_pptx_slides_in_numeric_order() {
                 "ppt/slides/slide2.xml",
                 r#"<p:sld><a:p><a:r><a:t>SecondSlideToken</a:t></a:r></a:p></p:sld>"#,
             ),
+            (
+                "ppt/notesSlides/notesSlide2.xml",
+                r#"<p:notes><a:p><a:r><a:t>SpeakerNoteToken</a:t></a:r></a:p></p:notes>"#,
+            ),
         ],
     );
 
-    let text = extract_text(&path).unwrap();
-    let i2 = text.find("SecondSlideToken").expect("slide 2 missing");
-    let i10 = text.find("TenthSlideToken").expect("slide 10 missing");
-    assert!(i2 < i10, "expected slide2 before slide10, got: {text:?}");
+    let doc = extract_document(&path).unwrap();
+    let i2 = doc.body.find("SecondSlideToken").expect("slide 2 missing");
+    let inote = doc.body.find("SpeakerNoteToken").expect("note missing");
+    let i10 = doc.body.find("TenthSlideToken").expect("slide 10 missing");
+    assert!(i2 < inote && inote < i10);
+    assert_eq!(ExtractedDoc::section_at(&doc.sections, i2), Some("Slide 2"));
+    assert_eq!(ExtractedDoc::section_at(&doc.sections, inote), Some("Slide 2 · Notes"));
+    assert_eq!(ExtractedDoc::section_at(&doc.sections, i10), Some("Slide 10"));
 }
 
 #[test]
-fn extracts_xlsx_sheet_names_and_cells() {
+fn extracts_xlsx_with_sheet_coordinate_sections() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("ledger.xlsx");
     write_minimal_xlsx(&path);
 
-    let text = extract_text(&path).unwrap();
-    assert!(text.contains("Invoices"), "got: {text:?}");
-    assert!(text.contains("Maharlika Supply"), "got: {text:?}");
-    assert!(text.contains("9850"), "got: {text:?}");
+    let doc = extract_document(&path).unwrap();
+    assert!(doc.body.contains("Invoices"));
+    let pos = doc.body.find("Maharlika Supply").unwrap();
+    assert_eq!(ExtractedDoc::section_at(&doc.sections, pos), Some("Sheet \"Invoices\""));
+    assert!(doc.body.contains("9850"));
 }
 
 #[test]
-fn extracts_valid_pdf_and_classifies_blank_and_corrupt_pdfs() {
+fn extracts_rtf_eml_odt_and_epub() {
     let dir = tempdir().unwrap();
 
-    let valid = dir.path().join("brief.pdf");
-    fs::write(&valid, build_minimal_pdf("BT /F1 12 Tf 72 720 Td (Hello Hanap Contract) Tj ET")).unwrap();
-    let text = extract_text(&valid).unwrap();
-    assert!(text.contains("Hello Hanap Contract"), "got: {text:?}");
+    let rtf = dir.path().join("memo.rtf");
+    fs::write(&rtf, r#"{\rtf1\ansi{\fonttbl{\f0 Arial;}}Hello \b Hanap\b0  RTF\par Next line}"#).unwrap();
+    let rt = extract_text(&rtf).unwrap();
+    assert!(rt.contains("Hello Hanap RTF") && rt.contains("Next line"), "got: {rt:?}");
+    assert!(!rt.contains("Arial"));
+
+    let eml = dir.path().join("mail.eml");
+    fs::write(&eml, "From: counsel@example.com\nSubject: Renewal Notice\n\nPlease review indemnity.").unwrap();
+    let em = extract_text(&eml).unwrap();
+    assert!(em.contains("Renewal Notice") && em.contains("indemnity"));
+
+    let odt = dir.path().join("notes.odt");
+    write_zip(&odt, &[("content.xml", r#"<doc><text:p>OpenDocumentClause</text:p></doc>"#)]);
+    assert!(extract_text(&odt).unwrap().contains("OpenDocumentClause"));
+
+    let epub = dir.path().join("book.epub");
+    write_zip(&epub, &[("OEBPS/ch1.xhtml", "<html><body><p>EpubChapterToken</p></body></html>")]);
+    let ep = extract_document(&epub).unwrap();
+    assert!(ep.body.contains("EpubChapterToken"));
+    assert_eq!(ExtractedDoc::section_at(&ep.sections, 0), Some("Ch. 1"));
+}
+
+#[test]
+fn extracts_multipage_pdf_coordinates_and_classifies_blank_and_corrupt() {
+    let dir = tempdir().unwrap();
+
+    let multi = dir.path().join("brief.pdf");
+    fs::write(
+        &multi,
+        build_minimal_pdf(&[
+            "BT /F1 12 Tf 72 720 Td (PageOneIntro) Tj ET",
+            "BT /F1 12 Tf 72 720 Td (PageTwoForceMajeure) Tj ET",
+        ]),
+    )
+    .unwrap();
+    let doc = extract_document(&multi).unwrap();
+    let p2 = doc.body.find("PageTwoForceMajeure").expect("page 2 missing");
+    assert_eq!(ExtractedDoc::section_at(&doc.sections, p2), Some("p. 2"));
 
     let blank = dir.path().join("scanned.pdf");
-    fs::write(&blank, build_minimal_pdf("BT ET")).unwrap();
+    fs::write(&blank, build_minimal_pdf(&["BT ET"])).unwrap();
     assert_eq!(extract_text(&blank), Err(SkipReason::NoText));
 
     let corrupt = dir.path().join("broken.pdf");
@@ -223,8 +318,8 @@ fn handles_corrupt_docx_unsupported_oversized_and_utf8_cap() {
     fs::write(&bad_docx, b"not a zip").unwrap();
     assert!(matches!(extract_text(&bad_docx), Err(SkipReason::Corrupt(_))));
 
-    let unsupported = dir.path().join("image.png");
-    fs::write(&unsupported, b"png").unwrap();
+    let unsupported = dir.path().join("archive.zip");
+    fs::write(&unsupported, b"pk").unwrap();
     assert_eq!(extract_text(&unsupported), Err(SkipReason::Unsupported));
 
     let big = dir.path().join("huge.txt");

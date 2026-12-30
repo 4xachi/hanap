@@ -1,7 +1,10 @@
-use crate::extract::{extract_text, is_supported_ext, normalize_ext, SkipReason};
+use crate::extract::{
+    extract_document, is_image_ext, is_supported_ext, normalize_ext, ExtractedDoc, SkipReason,
+};
 use crate::index::{IndexError, SearchIndex};
 use crate::manifest::{diff_manifest, EntryStatus, Manifest, ManifestEntry};
 use crate::paths::{normalize_rel_path, strip_verbatim_prefix};
+use ignore::WalkBuilder;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -9,11 +12,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Instant, UNIX_EPOCH};
 use thiserror::Error;
-use walkdir::{DirEntry, WalkDir};
 
 const WRITER_HEAP_BYTES: usize = 64 * 1024 * 1024;
 const PROGRESS_INTERVAL_MS: u128 = 100;
 const PROGRESS_BATCH_COUNT: usize = 100;
+const INCREMENTAL_COMMIT_DOCS: usize = 1_000;
+const INCREMENTAL_COMMIT_MS: u128 = 2_000;
 
 const IGNORED_DIRS: &[&str] = &[
     ".git",
@@ -44,6 +48,10 @@ pub struct SyncProgress {
     pub unchanged: usize,
     pub no_text: usize,
     pub skipped: usize,
+    #[serde(default)]
+    pub filename_only: usize,
+    #[serde(default)]
+    pub ocr_pending: usize,
     pub current: String,
 }
 
@@ -55,9 +63,28 @@ pub struct SyncSummary {
     pub unchanged: usize,
     pub no_text: usize,
     pub skipped: usize,
+    #[serde(default)]
+    pub filename_only: usize,
+    #[serde(default)]
+    pub ocr_pending: usize,
     pub cancelled: bool,
     pub elapsed_ms: f64,
     pub doc_count: u64,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct SyncConfig {
+    pub ocr_enabled: bool,
+    pub ocr_images: bool,
+}
+
+impl Default for SyncConfig {
+    fn default() -> Self {
+        Self {
+            ocr_enabled: true,
+            ocr_images: false,
+        }
+    }
 }
 
 struct ExtractTask {
@@ -70,20 +97,27 @@ struct ExtractTask {
     is_update: bool,
 }
 
-struct ExtractOutcome {
+enum TaskOutcome {
+    Text(ExtractedDoc),
+    FilenameOnly(EntryStatus, Option<String>),
+    RetryableError,
+}
+
+struct CompletedTask {
     task: ExtractTask,
-    result: Result<String, SkipReason>,
+    outcome: TaskOutcome,
 }
 
-fn is_ignored_dir(entry: &DirEntry) -> bool {
-    if !entry.file_type().is_dir() {
-        return false;
-    }
-    let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-    IGNORED_DIRS.contains(&name.as_str())
+fn is_ignored_dir_path(path: &Path) -> bool {
+    path.file_name()
+        .map(|n| {
+            let low = n.to_string_lossy().to_ascii_lowercase();
+            IGNORED_DIRS.contains(&low.as_str())
+        })
+        .unwrap_or(false)
 }
 
-fn file_mtime_ns(meta: &std::fs::Metadata) -> u64 {
+pub fn file_mtime_ns(meta: &std::fs::Metadata) -> u64 {
     meta.modified()
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
@@ -91,12 +125,33 @@ fn file_mtime_ns(meta: &std::fs::Metadata) -> u64 {
         .unwrap_or(0)
 }
 
-/// Synchronize an Indexed Folder into its Tantivy Index Store using incremental Manifest diffing.
+/// Synchronize an Indexed Folder into its Tantivy Index Store (Pass 1 + filename indexing for all files).
 pub fn sync_folder<F>(
     folder_root: &Path,
     store_dir: &Path,
     index: &SearchIndex,
     cancel: &AtomicBool,
+    on_progress: F,
+) -> Result<SyncSummary, SyncError>
+where
+    F: FnMut(SyncProgress),
+{
+    sync_folder_with_config(
+        folder_root,
+        store_dir,
+        index,
+        cancel,
+        SyncConfig::default(),
+        on_progress,
+    )
+}
+
+pub fn sync_folder_with_config<F>(
+    folder_root: &Path,
+    store_dir: &Path,
+    index: &SearchIndex,
+    cancel: &AtomicBool,
+    config: SyncConfig,
     mut on_progress: F,
 ) -> Result<SyncSummary, SyncError>
 where
@@ -112,11 +167,26 @@ where
     let mut disk: BTreeMap<String, (u64, u64)> = BTreeMap::new();
     let mut abs_map: BTreeMap<String, PathBuf> = BTreeMap::new();
 
-    for entry in WalkDir::new(folder_root)
+    // Respect .gitignore, .hanapignore, and default ignored directories.
+    let mut walker = WalkBuilder::new(folder_root);
+    walker
         .follow_links(false)
-        .into_iter()
-        .filter_entry(|e| e.depth() == 0 || !is_ignored_dir(e))
-    {
+        .hidden(false)
+        .git_ignore(true)
+        .git_global(false)
+        .git_exclude(false)
+        .add_custom_ignore_filename(".hanapignore")
+        .filter_entry(|e| {
+            if e.depth() == 0 {
+                return true;
+            }
+            if e.file_type().is_some_and(|ft| ft.is_dir()) {
+                return !is_ignored_dir_path(e.path());
+            }
+            true
+        });
+
+    for entry in walker.build() {
         if cancel.load(Ordering::Relaxed) {
             return Ok(SyncSummary {
                 indexed: 0,
@@ -125,6 +195,8 @@ where
                 unchanged: 0,
                 no_text: 0,
                 skipped: 0,
+                filename_only: 0,
+                ocr_pending: 0,
                 cancelled: true,
                 elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
                 doc_count: index.doc_count(),
@@ -133,14 +205,11 @@ where
         let Ok(entry) = entry else {
             continue;
         };
-        if !entry.file_type().is_file() {
+        if !entry.file_type().is_some_and(|ft| ft.is_file()) {
             continue;
         }
         let path = entry.path();
-        let Some(ext) = normalize_ext(path) else {
-            continue;
-        };
-        if !is_supported_ext(&ext) {
+        if path.file_name().is_some_and(|n| n == ".hanapignore") {
             continue;
         }
         let Ok(meta) = entry.metadata() else {
@@ -162,6 +231,8 @@ where
     let mut unchanged = 0usize;
     let mut no_text = 0usize;
     let mut skipped = 0usize;
+    let mut filename_only = 0usize;
+    let mut ocr_pending = 0usize;
 
     for rel in &diff.unchanged {
         unchanged += 1;
@@ -169,6 +240,8 @@ where
             match prev.status {
                 EntryStatus::NoText => no_text += 1,
                 EntryStatus::Skipped => skipped += 1,
+                EntryStatus::FilenameOnly => filename_only += 1,
+                EntryStatus::OcrPending => ocr_pending += 1,
                 EntryStatus::Ok => {}
             }
             new_manifest.entries.insert(rel.clone(), prev.clone());
@@ -202,7 +275,6 @@ where
 
     let mut writer = index.writer(WRITER_HEAP_BYTES)?;
 
-    // Delete removed and modified documents by exact rel_path term first.
     let mut deleted = 0usize;
     for rel in &diff.deleted {
         index.delete_by_rel_path(&writer, rel);
@@ -216,11 +288,19 @@ where
     let mut updated = 0usize;
     let mut scanned = unchanged;
     let mut last_emit = Instant::now();
+    let mut last_commit = Instant::now();
+    let mut docs_since_commit = 0usize;
+    let mut committed_any = false;
     let chunk_size = PROGRESS_BATCH_COUNT.max(1);
 
     for chunk in tasks.chunks(chunk_size) {
         if cancel.load(Ordering::Relaxed) {
-            writer.rollback()?;
+            if committed_any {
+                new_manifest.save_atomic(&manifest_path)?;
+                index.reload()?;
+            } else {
+                writer.rollback()?;
+            }
             return Ok(SyncSummary {
                 indexed,
                 updated,
@@ -228,21 +308,51 @@ where
                 unchanged,
                 no_text,
                 skipped,
+                filename_only,
+                ocr_pending,
                 cancelled: true,
                 elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
                 doc_count: index.doc_count(),
             });
         }
 
-        let outcomes: Vec<ExtractOutcome> = chunk
+        let outcomes: Vec<CompletedTask> = chunk
             .par_iter()
             .map(|task| {
-                let result = if cancel.load(Ordering::Relaxed) {
-                    Err(SkipReason::IoError("cancelled".into()))
+                let outcome = if cancel.load(Ordering::Relaxed) {
+                    TaskOutcome::RetryableError
+                } else if is_supported_ext(&task.ext) {
+                    match extract_document(&task.abs_path) {
+                        Ok(doc) => TaskOutcome::Text(doc),
+                        Err(reason) if reason.is_retryable() => TaskOutcome::RetryableError,
+                        Err(SkipReason::NoText) => {
+                            if config.ocr_enabled && task.ext == "pdf" {
+                                TaskOutcome::FilenameOnly(
+                                    EntryStatus::OcrPending,
+                                    Some("scanned PDF queued for OS-native OCR".into()),
+                                )
+                            } else {
+                                TaskOutcome::FilenameOnly(
+                                    EntryStatus::NoText,
+                                    Some(SkipReason::NoText.detail()),
+                                )
+                            }
+                        }
+                        Err(reason) => TaskOutcome::FilenameOnly(
+                            EntryStatus::Skipped,
+                            Some(reason.detail()),
+                        ),
+                    }
+                } else if config.ocr_enabled && config.ocr_images && is_image_ext(&task.ext) {
+                    TaskOutcome::FilenameOnly(
+                        EntryStatus::OcrPending,
+                        Some("image queued for OS-native OCR".into()),
+                    )
                 } else {
-                    extract_text(&task.abs_path)
+                    TaskOutcome::FilenameOnly(EntryStatus::FilenameOnly, None)
                 };
-                ExtractOutcome {
+
+                CompletedTask {
                     task: ExtractTask {
                         rel_path: task.rel_path.clone(),
                         abs_path: task.abs_path.clone(),
@@ -252,13 +362,18 @@ where
                         size_bytes: task.size_bytes,
                         is_update: task.is_update,
                     },
-                    result,
+                    outcome,
                 }
             })
             .collect();
 
         if cancel.load(Ordering::Relaxed) {
-            writer.rollback()?;
+            if committed_any {
+                new_manifest.save_atomic(&manifest_path)?;
+                index.reload()?;
+            } else {
+                writer.rollback()?;
+            }
             return Ok(SyncSummary {
                 indexed,
                 updated,
@@ -266,6 +381,8 @@ where
                 unchanged,
                 no_text,
                 skipped,
+                filename_only,
+                ocr_pending,
                 cancelled: true,
                 elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
                 doc_count: index.doc_count(),
@@ -273,59 +390,91 @@ where
         }
 
         let mut last_rel = String::new();
-        for outcome in outcomes {
+        for item in outcomes {
             scanned += 1;
-            last_rel = outcome.task.rel_path.clone();
-            match outcome.result {
-                Ok(body) => {
-                    index.add_document(
+            last_rel = item.task.rel_path.clone();
+            match item.outcome {
+                TaskOutcome::Text(doc) => {
+                    index.add_document_v2(
                         &writer,
-                        &outcome.task.rel_path,
-                        &outcome.task.abs_path.to_string_lossy(),
-                        &outcome.task.filename,
-                        &outcome.task.ext,
-                        outcome.task.mtime_ns,
-                        outcome.task.size_bytes,
-                        &body,
+                        &item.task.rel_path,
+                        &item.task.abs_path.to_string_lossy(),
+                        &item.task.filename,
+                        &item.task.ext,
+                        item.task.mtime_ns,
+                        item.task.size_bytes,
+                        "text",
+                        doc.truncated,
+                        &doc.sections,
+                        &doc.body,
                     );
-                    if outcome.task.is_update {
+                    if item.task.is_update {
                         updated += 1;
                     } else {
                         indexed += 1;
                     }
+                    docs_since_commit += 1;
                     new_manifest.entries.insert(
-                        outcome.task.rel_path,
+                        item.task.rel_path,
                         ManifestEntry {
-                            mtime_ns: outcome.task.mtime_ns,
-                            size_bytes: outcome.task.size_bytes,
+                            mtime_ns: item.task.mtime_ns,
+                            size_bytes: item.task.size_bytes,
                             status: EntryStatus::Ok,
+                            skip_reason: None,
+                            ocr_done: false,
                         },
                     );
                 }
-                Err(reason) => {
-                    if reason.is_no_text() {
-                        no_text += 1;
-                    } else {
-                        skipped += 1;
+                TaskOutcome::FilenameOnly(status, reason) => {
+                    // Index filename/path/metadata for EVERY file so Hanap replaces Everything too!
+                    index.add_document_v2(
+                        &writer,
+                        &item.task.rel_path,
+                        &item.task.abs_path.to_string_lossy(),
+                        &item.task.filename,
+                        &item.task.ext,
+                        item.task.mtime_ns,
+                        item.task.size_bytes,
+                        "filename_only",
+                        false,
+                        &[],
+                        "",
+                    );
+                    match status {
+                        EntryStatus::NoText => no_text += 1,
+                        EntryStatus::Skipped => skipped += 1,
+                        EntryStatus::OcrPending => ocr_pending += 1,
+                        EntryStatus::FilenameOnly => filename_only += 1,
+                        EntryStatus::Ok => {}
                     }
-                    // Omit transient I/O errors so next Sync retries locked files.
-                    if !reason.is_retryable() {
-                        let status = if reason.is_no_text() {
-                            EntryStatus::NoText
-                        } else {
-                            EntryStatus::Skipped
-                        };
-                        new_manifest.entries.insert(
-                            outcome.task.rel_path,
-                            ManifestEntry {
-                                mtime_ns: outcome.task.mtime_ns,
-                                size_bytes: outcome.task.size_bytes,
-                                status,
-                            },
-                        );
-                    }
+                    docs_since_commit += 1;
+                    new_manifest.entries.insert(
+                        item.task.rel_path,
+                        ManifestEntry {
+                            mtime_ns: item.task.mtime_ns,
+                            size_bytes: item.task.size_bytes,
+                            status,
+                            skip_reason: reason,
+                            ocr_done: false,
+                        },
+                    );
+                }
+                TaskOutcome::RetryableError => {
+                    skipped += 1;
                 }
             }
+        }
+
+        // Incremental checkpoint commits during large initial syncs make results searchable immediately.
+        if docs_since_commit >= INCREMENTAL_COMMIT_DOCS
+            || (docs_since_commit > 0 && last_commit.elapsed().as_millis() >= INCREMENTAL_COMMIT_MS)
+        {
+            writer.commit()?;
+            new_manifest.save_atomic(&manifest_path)?;
+            index.reload()?;
+            committed_any = true;
+            docs_since_commit = 0;
+            last_commit = Instant::now();
         }
 
         if last_emit.elapsed().as_millis() >= PROGRESS_INTERVAL_MS || scanned == total_discovered {
@@ -338,6 +487,8 @@ where
                 unchanged,
                 no_text,
                 skipped,
+                filename_only,
+                ocr_pending,
                 current: last_rel,
             });
             last_emit = Instant::now();
@@ -345,7 +496,12 @@ where
     }
 
     if cancel.load(Ordering::Relaxed) {
-        writer.rollback()?;
+        if committed_any {
+            new_manifest.save_atomic(&manifest_path)?;
+            index.reload()?;
+        } else {
+            writer.rollback()?;
+        }
         return Ok(SyncSummary {
             indexed,
             updated,
@@ -353,6 +509,8 @@ where
             unchanged,
             no_text,
             skipped,
+            filename_only,
+            ocr_pending,
             cancelled: true,
             elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
             doc_count: index.doc_count(),
@@ -370,8 +528,227 @@ where
         unchanged,
         no_text,
         skipped,
+        filename_only,
+        ocr_pending,
         cancelled: false,
         elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
         doc_count: index.doc_count(),
     })
+}
+
+/// Incrementally re-index or remove a single file (used by the live `notify` watcher and Pass 2 OCR).
+pub fn upsert_single_file(
+    folder_root: &Path,
+    store_dir: &Path,
+    index: &SearchIndex,
+    abs_path: &Path,
+    config: SyncConfig,
+) -> Result<(), SyncError> {
+    let manifest_path = store_dir.join("manifest.json");
+    let folder_display = strip_verbatim_prefix(folder_root.to_path_buf())
+        .to_string_lossy()
+        .into_owned();
+    let Some(rel_path) = normalize_rel_path(folder_root, abs_path) else {
+        return Ok(());
+    };
+    if abs_path.file_name().is_some_and(|n| n == ".hanapignore") {
+        return Ok(());
+    }
+
+    let mut manifest = Manifest::load(&manifest_path, &folder_display);
+    let mut writer = index.writer(16 * 1024 * 1024)?;
+    index.delete_by_rel_path(&writer, &rel_path);
+
+    if !abs_path.exists() || !abs_path.is_file() {
+        manifest.entries.remove(&rel_path);
+        writer.commit()?;
+        manifest.save_atomic(&manifest_path)?;
+        index.reload()?;
+        return Ok(());
+    }
+
+    let meta = std::fs::metadata(abs_path)?;
+    let mtime_ns = file_mtime_ns(&meta);
+    let size_bytes = meta.len();
+    let clean_abs = strip_verbatim_prefix(abs_path.to_path_buf());
+    let filename = clean_abs
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| rel_path.clone());
+    let ext = normalize_ext(&clean_abs).unwrap_or_default();
+
+    if is_supported_ext(&ext) {
+        match extract_document(&clean_abs) {
+            Ok(doc) => {
+                index.add_document_v2(
+                    &writer,
+                    &rel_path,
+                    &clean_abs.to_string_lossy(),
+                    &filename,
+                    &ext,
+                    mtime_ns,
+                    size_bytes,
+                    "text",
+                    doc.truncated,
+                    &doc.sections,
+                    &doc.body,
+                );
+                manifest.entries.insert(
+                    rel_path,
+                    ManifestEntry {
+                        mtime_ns,
+                        size_bytes,
+                        status: EntryStatus::Ok,
+                        skip_reason: None,
+                        ocr_done: false,
+                    },
+                );
+            }
+            Err(reason) => {
+                let (status, r_str) = if reason.is_no_text() && config.ocr_enabled && ext == "pdf" {
+                    (EntryStatus::OcrPending, Some("scanned PDF queued for OS-native OCR".into()))
+                } else if reason.is_no_text() {
+                    (EntryStatus::NoText, Some(reason.detail()))
+                } else {
+                    (EntryStatus::Skipped, Some(reason.detail()))
+                };
+                index.add_document_v2(
+                    &writer,
+                    &rel_path,
+                    &clean_abs.to_string_lossy(),
+                    &filename,
+                    &ext,
+                    mtime_ns,
+                    size_bytes,
+                    "filename_only",
+                    false,
+                    &[],
+                    "",
+                );
+                manifest.entries.insert(
+                    rel_path,
+                    ManifestEntry {
+                        mtime_ns,
+                        size_bytes,
+                        status,
+                        skip_reason: r_str,
+                        ocr_done: false,
+                    },
+                );
+            }
+        }
+    } else {
+        let is_img_ocr = config.ocr_enabled && config.ocr_images && is_image_ext(&ext);
+        let status = if is_img_ocr {
+            EntryStatus::OcrPending
+        } else {
+            EntryStatus::FilenameOnly
+        };
+        index.add_document_v2(
+            &writer,
+            &rel_path,
+            &clean_abs.to_string_lossy(),
+            &filename,
+            &ext,
+            mtime_ns,
+            size_bytes,
+            "filename_only",
+            false,
+            &[],
+            "",
+        );
+        manifest.entries.insert(
+            rel_path,
+            ManifestEntry {
+                mtime_ns,
+                size_bytes,
+                status,
+                skip_reason: if is_img_ocr {
+                    Some("image queued for OS-native OCR".into())
+                } else {
+                    None
+                },
+                ocr_done: false,
+            },
+        );
+    }
+
+    writer.commit()?;
+    manifest.save_atomic(&manifest_path)?;
+    index.reload()?;
+    Ok(())
+}
+
+/// Apply completed Pass 2 OCR text back into Tantivy and mark Manifest entry `ocr_done = true`.
+pub fn apply_ocr_result(
+    folder_root: &Path,
+    store_dir: &Path,
+    index: &SearchIndex,
+    rel_path: &str,
+    result: Result<ExtractedDoc, SkipReason>,
+) -> Result<(), SyncError> {
+    let manifest_path = store_dir.join("manifest.json");
+    let folder_display = strip_verbatim_prefix(folder_root.to_path_buf())
+        .to_string_lossy()
+        .into_owned();
+    let abs_path = strip_verbatim_prefix(folder_root.join(rel_path));
+    let Ok(meta) = std::fs::metadata(&abs_path) else {
+        return Ok(());
+    };
+    let mtime_ns = file_mtime_ns(&meta);
+    let size_bytes = meta.len();
+    let filename = abs_path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| rel_path.to_owned());
+    let ext = normalize_ext(&abs_path).unwrap_or_default();
+
+    let mut manifest = Manifest::load(&manifest_path, &folder_display);
+    let mut writer = index.writer(16 * 1024 * 1024)?;
+
+    match result {
+        Ok(doc) => {
+            index.delete_by_rel_path(&writer, rel_path);
+            index.add_document_v2(
+                &writer,
+                rel_path,
+                &abs_path.to_string_lossy(),
+                &filename,
+                &ext,
+                mtime_ns,
+                size_bytes,
+                "ocr",
+                doc.truncated,
+                &doc.sections,
+                &doc.body,
+            );
+            manifest.entries.insert(
+                rel_path.to_owned(),
+                ManifestEntry {
+                    mtime_ns,
+                    size_bytes,
+                    status: EntryStatus::Ok,
+                    skip_reason: None,
+                    ocr_done: true,
+                },
+            );
+        }
+        Err(reason) => {
+            manifest.entries.insert(
+                rel_path.to_owned(),
+                ManifestEntry {
+                    mtime_ns,
+                    size_bytes,
+                    status: EntryStatus::NoText,
+                    skip_reason: Some(reason.detail()),
+                    ocr_done: true,
+                },
+            );
+        }
+    }
+
+    writer.commit()?;
+    manifest.save_atomic(&manifest_path)?;
+    index.reload()?;
+    Ok(())
 }
