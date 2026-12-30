@@ -27,6 +27,10 @@ enum Request {
         #[serde(default)]
         limit: usize,
     },
+    GetDocument {
+        id: u64,
+        rel_path: String,
+    },
     CancelIndex {
         id: u64,
     },
@@ -312,6 +316,22 @@ pub fn run_stdio_worker() -> io::Result<()> {
                 };
                 match index.search(&query, &exts, limit) {
                     Ok(result) => out.send_ok(id, started, result)?,
+                    Err(err) => out.send_err(id, started, "index_error", err.to_string())?,
+                }
+            }
+            Request::GetDocument { id, rel_path } => {
+                let Some(index) = state.index.as_ref() else {
+                    out.send_err(id, started, "no_folder_open", "No folder is currently open")?;
+                    continue;
+                };
+                match index.get_document(&rel_path) {
+                    Ok(Some(doc)) => out.send_ok(id, started, doc)?,
+                    Ok(None) => out.send_err(
+                        id,
+                        started,
+                        "not_found",
+                        format!("Document not found: {rel_path}"),
+                    )?,
                     Err(err) => out.send_err(id, started, "index_error", err.to_string())?,
                 }
             }

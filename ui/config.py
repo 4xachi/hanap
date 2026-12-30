@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 MAX_RECENT_FOLDERS = 10
+MAX_SAVED_SEARCHES = 12
 VALID_THEMES = ("system", "light", "dark")
 
 
@@ -23,7 +24,29 @@ def default_config_path() -> Path:
 
 
 def _default_config() -> dict[str, Any]:
-    return {"recent_folders": [], "geometry": "960x640", "theme": "system"}
+    return {"recent_folders": [], "saved_searches": [], "geometry": "1200x780", "theme": "system"}
+
+
+def _clean_saved_searches(raw: Any) -> list[dict[str, str]]:
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        query = str(item.get("query", "")).strip()
+        flt = str(item.get("filter", "All")).strip() or "All"
+        if not query:
+            continue
+        key = (query.lower(), flt)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"query": query, "filter": flt})
+        if len(out) >= MAX_SAVED_SEARCHES:
+            break
+    return out
 
 
 def load_config(path: Path | None = None) -> dict[str, Any]:
@@ -40,12 +63,13 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
         recent = [str(item) for item in recent if isinstance(item, str) and item.strip()]
         geometry = data.get("geometry")
         if not isinstance(geometry, str) or not geometry.strip():
-            geometry = "960x640"
+            geometry = "1200x780"
         theme = data.get("theme")
         if theme not in VALID_THEMES:
             theme = "system"
         return {
             "recent_folders": recent[:MAX_RECENT_FOLDERS],
+            "saved_searches": _clean_saved_searches(data.get("saved_searches")),
             "geometry": geometry,
             "theme": theme,
         }
@@ -75,4 +99,25 @@ def add_recent_folder(config: dict[str, Any], folder: str) -> dict[str, Any]:
     existing = config.get("recent_folders", [])
     deduped = [item for item in existing if _norm_key(item) != target_key]
     config["recent_folders"] = [target, *deduped][:MAX_RECENT_FOLDERS]
+    return config
+
+
+def add_saved_search(config: dict[str, Any], query: str, ext_filter: str = "All") -> dict[str, Any]:
+    q = query.strip()
+    f = (ext_filter or "All").strip() or "All"
+    if not q:
+        return config
+    key = (q.lower(), f)
+    existing = _clean_saved_searches(config.get("saved_searches"))
+    deduped = [item for item in existing if (item["query"].lower(), item["filter"]) != key]
+    config["saved_searches"] = [{"query": q, "filter": f}, *deduped][:MAX_SAVED_SEARCHES]
+    return config
+
+
+def remove_saved_search(config: dict[str, Any], query: str, ext_filter: str = "All") -> dict[str, Any]:
+    key = (query.strip().lower(), (ext_filter or "All").strip() or "All")
+    existing = _clean_saved_searches(config.get("saved_searches"))
+    config["saved_searches"] = [
+        item for item in existing if (item["query"].lower(), item["filter"]) != key
+    ]
     return config

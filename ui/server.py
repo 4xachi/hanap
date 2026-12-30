@@ -15,7 +15,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from ui.config import add_recent_folder, default_config_path, load_config, save_config
+from ui.config import (
+    add_recent_folder,
+    add_saved_search,
+    default_config_path,
+    load_config,
+    remove_saved_search,
+    save_config,
+)
 from ui.worker import HanapWorker, find_core_binary
 
 WEB_INDEX_PATH = Path(__file__).resolve().parent / "web" / "index.html"
@@ -272,6 +279,7 @@ class WorkerBroker:
         with self._lock:
             return {
                 "recent_folders": list(self.config_data.get("recent_folders", [])),
+                "saved_searches": list(self.config_data.get("saved_searches", [])),
                 "theme": self.config_data.get("theme", "system"),
                 "current_folder": self.current_folder,
                 "doc_count": self.doc_count,
@@ -306,6 +314,23 @@ class WorkerBroker:
         if not self.current_folder:
             return {"ok": True, "elapsed_ms": 0.0, "data": {"total": 0, "hits": []}}
         return self._call(lambda: self.worker.search(query, exts=exts, limit=limit), is_search=True)
+
+    def get_document(self, rel_path: str) -> dict[str, Any]:
+        if not rel_path.strip() or not self.current_folder:
+            return {"ok": False, "error": {"code": "bad_request", "message": "Missing rel_path"}}
+        return self._call(lambda: self.worker.get_document(rel_path))
+
+    def update_saved_search(self, action: str, query: str, ext_filter: str = "All") -> dict[str, Any]:
+        with self._lock:
+            if action == "remove":
+                remove_saved_search(self.config_data, query, ext_filter)
+            else:
+                add_saved_search(self.config_data, query, ext_filter)
+            try:
+                save_config(self.config_data, self.config_path)
+            except OSError:
+                pass
+            return {"ok": True, "saved_searches": list(self.config_data.get("saved_searches", []))}
 
     def reindex(self) -> dict[str, Any]:
         res = self._call(self.worker.reindex)
@@ -434,8 +459,18 @@ def _make_handler(broker: WorkerBroker) -> type[BaseHTTPRequestHandler]:
                 query = str(body.get("query", ""))
                 exts = body.get("exts")
                 ext_list = [str(e) for e in exts] if isinstance(exts, list) else []
-                limit = int(body.get("limit", 50) or 50)
+                limit = int(body.get("limit", 200) or 200)
                 self._send_json(broker.search(query, ext_list, limit))
+                return
+            if route == "/api/document":
+                rel_path = str(body.get("rel_path", ""))
+                self._send_json(broker.get_document(rel_path))
+                return
+            if route == "/api/saved-searches":
+                action = str(body.get("action", "add"))
+                query = str(body.get("query", ""))
+                ext_filter = str(body.get("filter", "All"))
+                self._send_json(broker.update_saved_search(action, query, ext_filter))
                 return
             if route == "/api/reindex":
                 self._send_json(broker.reindex())
@@ -522,7 +557,7 @@ def run_desktop_app() -> None:
                     browser,
                     f"--app={url}",
                     f"--user-data-dir={profile_dir}",
-                    "--window-size=980,720",
+                    "--window-size=1200,780",
                     "--no-first-run",
                     "--no-default-browser-check",
                     "--disable-extensions",

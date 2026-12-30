@@ -127,6 +127,26 @@ fn worker_protocol_end_to_end_lifecycle() {
     assert_eq!(stats["data"]["folder_open"], true);
     assert_eq!(stats["data"]["doc_count"], 2);
 
+    // GetDocument returns full extracted body for indexed file and not_found otherwise.
+    send(
+        &mut stdin,
+        serde_json::json!({"id": 9, "op": "get_document", "rel_path": "lease.txt"}),
+    );
+    let doc_res = wait_for_response(&mut stdout, 9);
+    assert_eq!(doc_res["ok"], true);
+    assert!(doc_res["data"]["body"]
+        .as_str()
+        .unwrap()
+        .contains("arbitration clause"));
+
+    send(
+        &mut stdin,
+        serde_json::json!({"id": 10, "op": "get_document", "rel_path": "missing.txt"}),
+    );
+    let missing_doc = wait_for_response(&mut stdout, 10);
+    assert_eq!(missing_doc["ok"], false);
+    assert_eq!(missing_doc["error"]["code"], "not_found");
+
     // Cancel and clean shutdown.
     send(&mut stdin, serde_json::json!({"id": 7, "op": "cancel_index"}));
     assert_eq!(wait_for_response(&mut stdout, 7)["ok"], true);

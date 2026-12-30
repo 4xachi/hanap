@@ -52,6 +52,17 @@ pub struct SearchResult {
     pub hits: Vec<SearchHit>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DocumentDetail {
+    pub rel_path: String,
+    pub abs_path: String,
+    pub filename: String,
+    pub ext: String,
+    pub mtime_ns: u64,
+    pub size_bytes: u64,
+    pub body: String,
+}
+
 #[derive(Clone, Copy)]
 pub struct HanapFields {
     pub rel_path: Field,
@@ -271,6 +282,32 @@ impl SearchIndex {
         }
 
         Ok(SearchResult { total, hits })
+    }
+
+    pub fn get_document(&self, rel_path: &str) -> Result<Option<DocumentDetail>, IndexError> {
+        let f = self.fields;
+        let query = TermQuery::new(
+            Term::from_field_text(f.rel_path, rel_path),
+            IndexRecordOption::Basic,
+        );
+        let searcher = self.reader.searcher();
+        let top_docs = searcher.search(&query, &TopDocs::with_limit(1))?;
+        let Some((_score, addr)) = top_docs.into_iter().next() else {
+            return Ok(None);
+        };
+        let doc: tantivy::TantivyDocument = searcher.doc(addr)?;
+        Ok(Some(DocumentDetail {
+            rel_path: get_text(&doc, f.rel_path),
+            abs_path: get_text(&doc, f.abs_path),
+            filename: get_text(&doc, f.filename),
+            ext: get_text(&doc, f.ext),
+            mtime_ns: doc.get_first(f.mtime_ns).and_then(|v| v.as_u64()).unwrap_or(0),
+            size_bytes: doc
+                .get_first(f.size_bytes)
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0),
+            body: get_text(&doc, f.body),
+        }))
     }
 }
 

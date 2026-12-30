@@ -136,6 +136,19 @@ class TestAppServer(unittest.TestCase):
                 self.assertEqual(found["data"]["total"], 1)
                 self.assertEqual(found["data"]["hits"][0]["filename"], "contract.txt")
 
+                doc = post_json("/api/document", {"rel_path": "contract.txt"})
+                self.assertTrue(doc["ok"])
+                self.assertIn("<script>&clauses", doc["data"]["body"])
+
+                pinned = post_json("/api/saved-searches", {"action": "add", "query": "clauses", "filter": "TXT"})
+                self.assertTrue(pinned["ok"])
+                self.assertEqual(pinned["saved_searches"], [{"query": "clauses", "filter": "TXT"}])
+                self.assertEqual(load_config(cfg_path)["saved_searches"], [{"query": "clauses", "filter": "TXT"}])
+
+                removed = post_json("/api/saved-searches", {"action": "remove", "query": "clauses", "filter": "TXT"})
+                self.assertTrue(removed["ok"])
+                self.assertEqual(removed["saved_searches"], [])
+
                 themed = post_json("/api/theme", {"theme": "dark"})
                 self.assertTrue(themed["ok"])
                 self.assertEqual(load_config(cfg_path)["theme"], "dark")
