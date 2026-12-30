@@ -1,0 +1,11 @@
+/core/target/
+**/__pycache__/
+*.pyc
+*.pyo
+.venv/
+.DS_Store
+Thumbs.db
+.scratch/
+docs/
+GEMINI.md
+GLOSSARY.md
