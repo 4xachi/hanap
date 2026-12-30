@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -154,6 +155,28 @@ class TestAppServer(unittest.TestCase):
                 skipped = post_json("/api/skipped", {})
                 self.assertTrue(skipped["ok"])
                 self.assertIsInstance(skipped["data"], list)
+
+                prev = post_json("/api/preview", {"rel_path": "contract.txt"})
+                self.assertTrue(prev["ok"])
+                self.assertEqual(prev["data"]["kind"], "text")
+
+                with urllib.request.urlopen(url.rstrip("/") + "/api/raw-file?rel_path=contract.txt", timeout=3.0) as r:
+                    self.assertEqual(r.status, 200)
+                    self.assertEqual(r.headers.get("Accept-Ranges"), "bytes")
+                    self.assertIn(b"clauses", r.read())
+
+                range_req = urllib.request.Request(
+                    url.rstrip("/") + "/api/raw-file?rel_path=contract.txt",
+                    headers={"Range": "bytes=0-6"},
+                )
+                with urllib.request.urlopen(range_req, timeout=3.0) as r:
+                    self.assertEqual(r.status, 206)
+                    self.assertEqual(r.read(), b"Premium")
+                    self.assertTrue(r.headers.get("Content-Range", "").startswith("bytes 0-6/"))
+
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(url.rstrip("/") + "/api/raw-file?rel_path=../secret.txt", timeout=3.0)
+                self.assertEqual(ctx.exception.code, 404)
 
                 doc = post_json("/api/document", {"rel_path": "contract.txt"})
                 self.assertTrue(doc["ok"])

@@ -6,6 +6,7 @@ pub mod manifest;
 pub mod mcp;
 pub mod ocr;
 pub mod paths;
+pub mod preview;
 pub mod protocol;
 pub mod sync;
 pub mod workspace;

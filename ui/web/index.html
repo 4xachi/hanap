@@ -824,6 +824,384 @@
     display: none;
   }
   .warn-strip.visible { display: block; }
+
+  /* ── Designated File Viewers ──────────────────────────────────────────── */
+  .view-toggle {
+    display: inline-flex;
+    align-items: center;
+    background: var(--subtle);
+    padding: 2px;
+    border-radius: 5px;
+    gap: 1px;
+    margin-right: 4px;
+    flex-shrink: 0;
+  }
+  .view-btn {
+    border: 0;
+    background: transparent;
+    color: var(--ink-3);
+    font-size: 11px;
+    font-weight: 500;
+    padding: 2px 7px;
+    border-radius: 3.5px;
+    cursor: pointer;
+  }
+  .view-btn[aria-pressed="true"] {
+    background: var(--paper);
+    color: var(--ink);
+    font-weight: 600;
+    box-shadow: 0 1px 1px rgba(0,0,0,0.08);
+  }
+  .reader-scroll.fill-mode {
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .doc-stage {
+    background: #e5e7eb;
+    padding: 24px 28px 40px;
+    min-height: 100%;
+    overflow: auto;
+  }
+  html[data-theme="dark"] .doc-stage {
+    background: #1b1b1e;
+  }
+  .docx-page {
+    background: transparent;
+    color: #111827;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    font-family: Calibri, "Segoe UI", Arial, sans-serif;
+    font-size: 11pt;
+    line-height: 1.38;
+    word-wrap: break-word;
+  }
+  .docx-sheet {
+    background: #ffffff;
+    color: #111827;
+    max-width: 100%;
+    box-sizing: border-box;
+    border-radius: 3px;
+    box-shadow: 0 3px 18px rgba(0, 0, 0, 0.18);
+  }
+  .docx-header, .docx-footer {
+    font-size: 9pt;
+    color: #64748b;
+  }
+  .docx-header { border-bottom: 1px solid #e2e8f0; padding-bottom: 6pt; margin-bottom: 12pt; }
+  .docx-footer { border-top: 1px solid #e2e8f0; padding-top: 6pt; margin-top: 16pt; }
+  .docx-page p, .docx-page .docx-li-body, .docx-page .docx-tab-left, .docx-page .docx-tab-right {
+    white-space: pre-wrap;
+  }
+  .docx-page p { margin: 0 0 3pt 0; }
+  .docx-page .docx-spacer { height: 7pt; margin: 0; }
+  .docx-page .docx-tab-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 16px;
+  }
+  .docx-page .docx-tab-left { min-width: 0; }
+  .docx-page .docx-tab-right { white-space: pre; flex-shrink: 0; text-align: right; }
+  .docx-page .docx-li {
+    display: flex;
+    align-items: baseline;
+    gap: 4pt;
+  }
+  .docx-page .docx-bullet { flex-shrink: 0; min-width: 8pt; font-weight: 400; text-align: left; }
+  .docx-page .docx-li-body { min-width: 0; flex: 1; }
+  .docx-page .docx-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 8pt 0;
+  }
+  .docx-page .docx-table td {
+    padding: 4pt 6pt;
+    vertical-align: top;
+  }
+  .docx-page .docx-table.grid td {
+    border: 1px solid #cbd5e1;
+  }
+  .docx-page .docx-link { color: #0563c1; text-decoration: underline; }
+  .docx-page .docx-img { max-width: 100%; height: auto; display: inline-block; margin: 4pt 0; }
+  .docx-page .docx-pagebreak { border: 0; border-top: 1px dashed #94a3b8; margin: 18pt 0; }
+  .docx-page mark, .slide-canvas mark, .md-page mark {
+    background: #fef08a;
+    color: #111827;
+    padding: 0 1px;
+    border-radius: 2px;
+  }
+  .docx-page mark.active, .slide-canvas mark.active, .md-page mark.active {
+    background: #f59e0b;
+    color: #111827;
+    outline: 1.5px solid #b45309;
+  }
+  .pdf-frame, .html-frame {
+    width: 100%;
+    height: 100%;
+    flex: 1;
+    min-height: 540px;
+    border: 0;
+    display: block;
+    background: #ffffff;
+  }
+  .sheet-wrap {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    flex: 1;
+    background: var(--paper);
+  }
+  .sheet-scroll { flex: 1; overflow: auto; min-height: 0; }
+  .sheet-table {
+    border-collapse: collapse;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    min-width: 100%;
+  }
+  .sheet-table th, .sheet-table td {
+    border: 1px solid var(--line);
+    padding: 4px 10px;
+    white-space: nowrap;
+    max-width: 320px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-align: left;
+    color: var(--ink);
+  }
+  .sheet-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--chrome);
+    color: var(--ink-3);
+    font-weight: 600;
+    text-align: center;
+    font-size: 11px;
+  }
+  .sheet-table th.row-num {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--chrome);
+    color: var(--ink-3);
+    font-weight: 500;
+    text-align: right;
+    min-width: 42px;
+    font-size: 11px;
+  }
+  .sheet-table thead th.row-num { z-index: 3; }
+  .sheet-table td.num { text-align: right; }
+  .sheet-table tr.csv-head td {
+    font-weight: 600;
+    background: var(--subtle);
+  }
+  .sheet-tabs {
+    display: flex;
+    gap: 2px;
+    padding: 4px 10px 0;
+    border-top: 1px solid var(--line);
+    background: var(--chrome);
+    overflow-x: auto;
+    flex-shrink: 0;
+  }
+  .sheet-tab {
+    border: 1px solid var(--line);
+    border-bottom: 0;
+    background: var(--subtle);
+    color: var(--ink-2);
+    font-size: 11.5px;
+    padding: 5px 12px;
+    border-radius: 4px 4px 0 0;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .sheet-tab.active {
+    background: var(--paper);
+    color: var(--ink);
+    font-weight: 600;
+    box-shadow: inset 0 -2px 0 #16a34a;
+  }
+  .slide-deck {
+    background: #e5e7eb;
+    padding: 24px 28px 40px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    min-height: 100%;
+  }
+  html[data-theme="dark"] .slide-deck { background: #1b1b1e; }
+  .slide-card {
+    max-width: 820px;
+    width: 100%;
+    margin: 0 auto;
+    background: #ffffff;
+    color: #111827;
+    border-radius: 6px;
+    box-shadow: 0 3px 16px rgba(0,0,0,0.18);
+    overflow: hidden;
+  }
+  .slide-canvas {
+    aspect-ratio: 16 / 9;
+    padding: 32px 44px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow: auto;
+    position: relative;
+  }
+  .slide-num {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: #64748b;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .slide-title {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 700;
+    color: #0f172a;
+    line-height: 1.25;
+  }
+  .slide-bullets {
+    margin: 4px 0 0;
+    padding-left: 20px;
+    font-size: 13.5px;
+    line-height: 1.5;
+    color: #1e293b;
+  }
+  .slide-notes {
+    background: #f8fafc;
+    border-top: 1px solid #e2e8f0;
+    padding: 10px 20px;
+    font-size: 12px;
+    line-height: 1.45;
+    color: #475569;
+    white-space: pre-wrap;
+  }
+  .md-page {
+    background: #ffffff;
+    color: #111827;
+    max-width: 780px;
+    margin: 0 auto;
+    padding: 40px 52px;
+    border-radius: 4px;
+    box-shadow: 0 2px 12px rgba(0,0,0,0.14);
+    font-size: 13.5px;
+    line-height: 1.65;
+  }
+  .md-page h1, .md-page h2, .md-page h3, .md-page h4 {
+    color: #0f172a;
+    margin: 18px 0 8px;
+    line-height: 1.3;
+  }
+  .md-page h1 { font-size: 22px; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; }
+  .md-page h2 { font-size: 17px; border-bottom: 1px solid #f1f5f9; padding-bottom: 4px; }
+  .md-page pre {
+    background: #f1f5f9;
+    padding: 12px 14px;
+    border-radius: 6px;
+    overflow-x: auto;
+    font-family: "Cascadia Mono", Consolas, ui-monospace, monospace;
+    font-size: 12px;
+  }
+  .md-page code {
+    font-family: "Cascadia Mono", Consolas, ui-monospace, monospace;
+    font-size: 12px;
+    background: #f1f5f9;
+    padding: 1px 4px;
+    border-radius: 3px;
+  }
+  .md-page pre code { background: transparent; padding: 0; }
+  .md-page blockquote {
+    border-left: 3px solid #cbd5e1;
+    margin: 10px 0;
+    padding: 2px 14px;
+    color: #475569;
+  }
+  .md-page table { border-collapse: collapse; margin: 10px 0; width: 100%; }
+  .md-page th, .md-page td { border: 1px solid #cbd5e1; padding: 6px 10px; text-align: left; }
+  .md-page th { background: #f8fafc; }
+  .code-view {
+    display: flex;
+    font-family: "Cascadia Mono", Consolas, ui-monospace, monospace;
+    font-size: 12px;
+    line-height: 1.55;
+    padding: 14px 0;
+    min-height: 100%;
+    overflow: auto;
+    background: var(--paper);
+  }
+  .code-gutter {
+    padding: 0 12px 0 16px;
+    text-align: right;
+    color: var(--ink-3);
+    user-select: none;
+    border-right: 1px solid var(--line-soft);
+    white-space: pre;
+    flex-shrink: 0;
+  }
+  .code-body {
+    padding: 0 20px;
+    white-space: pre;
+    color: var(--ink);
+    min-width: 0;
+  }
+  .tok-key { color: #2563eb; }
+  .tok-str { color: #15803d; }
+  .tok-num { color: #b45309; }
+  .tok-bool { color: #7c3aed; }
+  html[data-theme="dark"] .tok-key { color: #60a5fa; }
+  html[data-theme="dark"] .tok-str { color: #4ade80; }
+  html[data-theme="dark"] .tok-num { color: #fbbf24; }
+  html[data-theme="dark"] .tok-bool { color: #c084fc; }
+  .email-card {
+    max-width: 780px;
+    margin: 24px auto;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.08);
+  }
+  .email-head {
+    padding: 18px 24px;
+    border-bottom: 1px solid var(--line-soft);
+    background: var(--chrome);
+  }
+  .email-subject { margin: 0 0 10px; font-size: 16px; font-weight: 600; color: var(--ink); }
+  .email-meta { font-size: 12px; color: var(--ink-2); display: grid; gap: 3px; }
+  .email-body { padding: 20px 24px; white-space: pre-wrap; font-size: 13px; line-height: 1.6; color: var(--ink); }
+  .img-stage {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    min-height: 460px;
+    background-color: var(--stage-bg, #e5e7eb);
+    background-image: linear-gradient(45deg, rgba(128,128,128,0.08) 25%, transparent 25%),
+      linear-gradient(-45deg, rgba(128,128,128,0.08) 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, rgba(128,128,128,0.08) 75%),
+      linear-gradient(-45deg, transparent 75%, rgba(128,128,128,0.08) 75%);
+    background-size: 20px 20px;
+    background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+  }
+  .img-viewer { max-width: 100%; max-height: 75vh; object-fit: contain; box-shadow: 0 4px 18px rgba(0,0,0,0.2); border-radius: 3px; }
+  .viewer-note {
+    padding: 6px 14px;
+    font-size: 11px;
+    color: var(--ink-3);
+    border-top: 1px solid var(--line-soft);
+    background: var(--chrome);
+    text-align: center;
+  }
+
   /* ── Footer Status Bar ────────────────────────────────────────────────── */
   .footer {
     background: var(--chrome);
@@ -1054,6 +1432,10 @@
           <span id="prevTitle" class="preview-title"></span>
         </div>
         <div class="preview-actions">
+          <div id="viewToggle" class="view-toggle" role="group" aria-label="Preview mode" style="display:none">
+            <button class="view-btn" type="button" data-view="formatted" aria-pressed="true">Formatted</button>
+            <button class="view-btn" type="button" data-view="text" aria-pressed="false">Text</button>
+          </div>
           <div id="matchNav" class="match-nav" style="display:none">
             <span id="matchCount" class="match-count">0 / 0</span>
             <button id="prevMatchBtn" class="btn ghost sm icon" type="button" title="Previous match (Shift+F3)" aria-label="Previous match">
@@ -1158,6 +1540,10 @@
     visibleHits: [],
     selectedRelPath: null,
     activeDoc: null,
+    activeHit: null,
+    activePreview: null,
+    viewMode: "formatted",
+    activeSheetIdx: 0,
     matchEls: [],
     activeMatchIdx: -1,
     ctxHit: null,
@@ -1197,6 +1583,7 @@
     previewHeader: $("previewHeader"),
     prevExtTag: $("prevExtTag"),
     prevTitle: $("prevTitle"),
+    viewToggle: $("viewToggle"),
     matchNav: $("matchNav"),
     matchCount: $("matchCount"),
     prevMatchBtn: $("prevMatchBtn"),
@@ -1661,6 +2048,9 @@
   function renderNoMatchPreview() {
     el.previewHeader.style.display = "none";
     el.previewMeta.style.display = "none";
+    el.secJumpBar.style.display = "none";
+    el.viewToggle.style.display = "none";
+    el.readerScroll.classList.remove("fill-mode");
     el.readerScroll.innerHTML = "";
     const wrap = document.createElement("div");
     wrap.className = "state-center";
@@ -1725,6 +2115,586 @@
     return { frag, marks };
   }
 
+  function escapeHtml(s) {
+    return String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function highlightElementTree(rootEl, terms) {
+    const marks = [];
+    if (!terms.length || !rootEl) return marks;
+    const re = new RegExp(`(${terms.map(escapeRegExp).join("|")})`, "gi");
+    const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        const p = node.parentElement;
+        if (!p) return NodeFilter.FILTER_REJECT;
+        const tag = p.tagName;
+        if (tag === "SCRIPT" || tag === "STYLE" || tag === "IFRAME" || tag === "MARK") return NodeFilter.FILTER_REJECT;
+        return node.nodeValue && node.nodeValue.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+      },
+    });
+    const textNodes = [];
+    let cur;
+    while ((cur = walker.nextNode())) textNodes.push(cur);
+    textNodes.forEach((node) => {
+      const text = node.nodeValue;
+      re.lastIndex = 0;
+      if (!re.test(text)) return;
+      re.lastIndex = 0;
+      const frag = document.createDocumentFragment();
+      let last = 0;
+      let m;
+      while ((m = re.exec(text)) !== null) {
+        if (m.index > last) frag.appendChild(document.createTextNode(text.slice(last, m.index)));
+        const mk = document.createElement("mark");
+        mk.textContent = m[0];
+        marks.push(mk);
+        frag.appendChild(mk);
+        last = m.index + m[0].length;
+        if (m[0].length === 0) break;
+      }
+      if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
+      node.parentNode.replaceChild(frag, node);
+    });
+    return marks;
+  }
+
+  function rawFileUrl(hit, pageHash) {
+    const params = new URLSearchParams({ rel_path: hit.rel_path || "" });
+    if (hit.workspace_id) params.set("workspace_id", hit.workspace_id);
+    return `/api/raw-file?${params.toString()}${pageHash || ""}`;
+  }
+
+  function colLetters(idx) {
+    let n = idx + 1;
+    let out = "";
+    while (n > 0) {
+      const r = (n - 1) % 26;
+      out = String.fromCharCode(65 + r) + out;
+      n = Math.floor((n - 1) / 26);
+    }
+    return out;
+  }
+
+  function parseCsvRows(text, delim) {
+    const rows = [];
+    let row = [];
+    let cell = "";
+    let inQ = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (inQ) {
+        if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+        else if (ch === '"') inQ = false;
+        else cell += ch;
+      } else if (ch === '"') inQ = true;
+      else if (ch === delim) { row.push(cell); cell = ""; }
+      else if (ch === "\n" || ch === "\r") {
+        if (ch === "\r" && text[i + 1] === "\n") i++;
+        row.push(cell);
+        rows.push(row);
+        row = [];
+        cell = "";
+        if (rows.length >= 500) break;
+      } else cell += ch;
+    }
+    if (cell.length || row.length) { row.push(cell); rows.push(row); }
+    return rows;
+  }
+
+  function renderSpreadsheetView(container, sheets, activeIdx, isCsv, onSelectSheet) {
+    const wrap = document.createElement("div");
+    wrap.className = "sheet-wrap";
+    const sheet = sheets[Math.min(activeIdx, sheets.length - 1)];
+    const scroll = document.createElement("div");
+    scroll.className = "sheet-scroll";
+
+    if (sheet && sheet.rows && sheet.rows.length) {
+      const maxCols = Math.max(1, ...sheet.rows.map((r) => r.length));
+      const tbl = document.createElement("table");
+      tbl.className = "sheet-table";
+      const thead = document.createElement("thead");
+      const htr = document.createElement("tr");
+      const corner = document.createElement("th");
+      corner.className = "row-num";
+      htr.appendChild(corner);
+      for (let c = 0; c < maxCols; c++) {
+        const th = document.createElement("th");
+        th.textContent = colLetters(c);
+        htr.appendChild(th);
+      }
+      thead.appendChild(htr);
+      tbl.appendChild(thead);
+
+      const tbody = document.createElement("tbody");
+      sheet.rows.forEach((r, ri) => {
+        const tr = document.createElement("tr");
+        if (isCsv && ri === 0) tr.className = "csv-head";
+        const rth = document.createElement("th");
+        rth.className = "row-num";
+        rth.textContent = String(ri + 1);
+        tr.appendChild(rth);
+        for (let c = 0; c < maxCols; c++) {
+          const td = document.createElement("td");
+          const val = r[c] != null ? String(r[c]) : "";
+          td.textContent = val;
+          td.title = val;
+          if (val !== "" && /^-?\d[\d,]*(\.\d+)?%?$/.test(val.trim())) td.className = "num";
+          tr.appendChild(td);
+        }
+        tbody.appendChild(tr);
+      });
+      tbl.appendChild(tbody);
+      scroll.appendChild(tbl);
+    } else {
+      scroll.innerHTML = '<div class="pane-empty">Sheet is empty.</div>';
+    }
+    wrap.appendChild(scroll);
+
+    if (sheet && sheet.truncated) {
+      const note = document.createElement("div");
+      note.className = "viewer-note";
+      note.textContent = `Showing first ${sheet.rows.length} of ${sheet.total_rows} rows. Click Open to view the full workbook.`;
+      wrap.appendChild(note);
+    }
+
+    if (sheets.length > 1) {
+      const tabs = document.createElement("div");
+      tabs.className = "sheet-tabs";
+      sheets.forEach((sh, idx) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "sheet-tab" + (idx === activeIdx ? " active" : "");
+        b.textContent = sh.name;
+        b.addEventListener("click", () => onSelectSheet(idx));
+        tabs.appendChild(b);
+      });
+      wrap.appendChild(tabs);
+    }
+    container.appendChild(wrap);
+  }
+
+  function isDarkHex(hex) {
+    if (!hex || !/^#[0-9a-fA-F]{6}$/.test(hex)) return false;
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    return (0.299 * r + 0.587 * g + 0.114 * b) < 128;
+  }
+
+  function renderSlidesView(container, slides) {
+    const deck = document.createElement("div");
+    deck.className = "slide-deck";
+    slides.forEach((sl) => {
+      const card = document.createElement("div");
+      card.className = "slide-card";
+      card.id = `hanap-slide-${sl.number}`;
+      const canvas = document.createElement("div");
+      canvas.className = "slide-canvas";
+      if (sl.aspect_ratio) canvas.style.aspectRatio = String(sl.aspect_ratio);
+      if (sl.bg_color) {
+        canvas.style.backgroundColor = sl.bg_color;
+        if (isDarkHex(sl.bg_color)) canvas.style.color = "#f8fafc";
+      }
+      const darkSlide = isDarkHex(sl.bg_color);
+      const num = document.createElement("div");
+      num.className = "slide-num";
+      if (darkSlide) num.style.color = "#cbd5e1";
+      num.textContent = `Slide ${sl.number}`;
+      const title = document.createElement("h3");
+      title.className = "slide-title";
+      if (darkSlide) title.style.color = "#ffffff";
+      title.textContent = sl.title || `Slide ${sl.number}`;
+      canvas.append(num, title);
+      if (sl.styled_blocks && sl.styled_blocks.length) {
+        const list = document.createElement("div");
+        list.style.display = "flex";
+        list.style.flexDirection = "column";
+        list.style.gap = "6px";
+        sl.styled_blocks.forEach((b) => {
+          const p = document.createElement("div");
+          p.textContent = b.text;
+          p.style.fontSize = b.size_pt ? `${b.size_pt}pt` : "13.5px";
+          p.style.lineHeight = "1.45";
+          if (b.align) p.style.textAlign = b.align;
+          if (b.bold) p.style.fontWeight = "700";
+          if (b.color) p.style.color = b.color;
+          else if (darkSlide) p.style.color = "#e2e8f0";
+          list.appendChild(p);
+        });
+        canvas.appendChild(list);
+      } else if (sl.blocks && sl.blocks.length) {
+        const ul = document.createElement("ul");
+        ul.className = "slide-bullets";
+        if (darkSlide) ul.style.color = "#e2e8f0";
+        sl.blocks.forEach((b) => {
+          const li = document.createElement("li");
+          li.textContent = b;
+          ul.appendChild(li);
+        });
+        canvas.appendChild(ul);
+      }
+      card.appendChild(canvas);
+      if (sl.notes) {
+        const notes = document.createElement("div");
+        notes.className = "slide-notes";
+        notes.textContent = `Speaker notes: ${sl.notes}`;
+        card.appendChild(notes);
+      }
+      deck.appendChild(card);
+    });
+    container.appendChild(deck);
+  }
+
+  function renderMarkdownHtml(md) {
+    const lines = String(md || "").split(/\r?\n/);
+    const out = [];
+    let inCode = false;
+    let inList = false;
+    let inTable = false;
+    const inline = (t) => escapeHtml(t)
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/\*([^*]+)\*/g, "<em>$1</em>");
+    const closeList = () => { if (inList) { out.push("</ul>"); inList = false; } };
+    const closeTable = () => { if (inTable) { out.push("</tbody></table>"); inTable = false; } };
+
+    lines.forEach((raw) => {
+      if (raw.trim().startsWith("```")) {
+        closeList(); closeTable();
+        out.push(inCode ? "</code></pre>" : "<pre><code>");
+        inCode = !inCode;
+        return;
+      }
+      if (inCode) { out.push(escapeHtml(raw) + "\n"); return; }
+      const t = raw.trim();
+      if (!t) { closeList(); closeTable(); return; }
+      if (/^---+$/.test(t)) { closeList(); closeTable(); out.push("<hr>"); return; }
+      const hm = t.match(/^(#{1,4})\s+(.*)$/);
+      if (hm) { closeList(); closeTable(); const lv = hm[1].length; out.push(`<h${lv}>${inline(hm[2])}</h${lv}>`); return; }
+      if (t.startsWith("> ")) { closeList(); closeTable(); out.push(`<blockquote>${inline(t.slice(2))}</blockquote>`); return; }
+      if (/^[-*]\s+/.test(t)) { closeTable(); if (!inList) { out.push("<ul>"); inList = true; } out.push(`<li>${inline(t.replace(/^[-*]\s+/, ""))}</li>`); return; }
+      if (t.includes("|") && t.startsWith("|")) {
+        closeList();
+        const cells = t.replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+        if (cells.every((c) => /^:?-+:?$/.test(c))) return;
+        if (!inTable) {
+          out.push("<table><thead><tr>" + cells.map((c) => `<th>${inline(c)}</th>`).join("") + "</tr></thead><tbody>");
+          inTable = true;
+        } else {
+          out.push("<tr>" + cells.map((c) => `<td>${inline(c)}</td>`).join("") + "</tr>");
+        }
+        return;
+      }
+      closeList(); closeTable();
+      out.push(`<p>${inline(t)}</p>`);
+    });
+    closeList(); closeTable();
+    if (inCode) out.push("</code></pre>");
+    return out.join("\n");
+  }
+
+  function renderCodeView(container, rawText, ext) {
+    let text = rawText;
+    if (ext === "json") {
+      try { text = JSON.stringify(JSON.parse(rawText), null, 2); } catch {}
+    }
+    const lines = text.split(/\r?\n/);
+    const wrap = document.createElement("div");
+    wrap.className = "code-view";
+    const gutter = document.createElement("div");
+    gutter.className = "code-gutter";
+    gutter.textContent = lines.map((_, i) => String(i + 1)).join("\n");
+    const body = document.createElement("div");
+    body.className = "code-body";
+    if (ext === "json") {
+      const escaped = escapeHtml(text);
+      body.innerHTML = escaped
+        .replace(/(&quot;[^&]*?&quot;)(\s*:)/g, '<span class="tok-key">$1</span>$2')
+        .replace(/(:\s*)(&quot;(?:\\.|[^&])*?&quot;)/g, '$1<span class="tok-str">$2</span>')
+        .replace(/\b(-?\d+(?:\.\d+)?)\b/g, '<span class="tok-num">$1</span>')
+        .replace(/\b(true|false|null)\b/g, '<span class="tok-bool">$1</span>');
+    } else {
+      body.textContent = text;
+    }
+    wrap.append(gutter, body);
+    container.appendChild(wrap);
+  }
+
+  const VIEWER_CACHE_CAP = 48;
+  const previewCache = new Map();
+  const docCache = new Map();
+  let prefetchTimer = null;
+
+  function cacheKeyForHit(hit) {
+    return `${hit.workspace_id || ""}|${hit.rel_path || ""}|${hit.mtime_ns || 0}|${hit.size_bytes || 0}`;
+  }
+  function lruGet(map, key) {
+    if (!map.has(key)) return undefined;
+    const val = map.get(key);
+    map.delete(key);
+    map.set(key, val);
+    return val;
+  }
+  function lruSet(map, key, val) {
+    if (map.has(key)) map.delete(key);
+    else if (map.size >= VIEWER_CACHE_CAP) map.delete(map.keys().next().value);
+    map.set(key, val);
+  }
+
+  const DIRECT_IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"]);
+  const RICH_PREVIEW_EXTS = new Set(["docx", "xlsx", "xls", "xlsb", "ods", "pptx", "odp", "eml", "html", "htm"]);
+  function clientPreviewKind(ext) {
+    const e = (ext || "").toLowerCase();
+    if (e === "pdf") return "pdf";
+    if (DIRECT_IMAGE_EXTS.has(e)) return "image";
+    if (e === "md") return "markdown";
+    if (e === "csv" || e === "tsv") return "csv";
+    if (["json", "xml", "yaml", "yml", "toml", "log"].includes(e)) return "code";
+    return "text";
+  }
+
+  function autoSelectSheet(preview, hit) {
+    if (!preview || preview.kind !== "spreadsheet" || !preview.sheets) return 0;
+    const sheets = preview.sheets;
+    let idx = -1;
+    if (hit.section_label) {
+      idx = sheets.findIndex((sh) => hit.section_label.includes(sh.name));
+    }
+    if (idx < 0) {
+      const terms = extractHighlightTerms(state.query);
+      if (terms.length) {
+        idx = sheets.findIndex((sh) => (sh.rows || []).some((r) => r.some((c) => terms.some((t) => String(c).toLowerCase().includes(t)))));
+      }
+    }
+    return idx >= 0 ? idx : 0;
+  }
+
+  function schedulePrefetch() {
+    clearTimeout(prefetchTimer);
+    prefetchTimer = setTimeout(() => {
+      const cur = state.visibleHits.findIndex((h) => h.rel_path === state.selectedRelPath);
+      if (cur < 0) return;
+      [cur + 1, cur - 1].forEach((idx) => {
+        const h = state.visibleHits[idx];
+        if (!h) return;
+        const key = cacheKeyForHit(h);
+        const ext = (h.ext || "").toLowerCase();
+        const body = { rel_path: h.rel_path };
+        if (h.workspace_id) body.workspace_id = h.workspace_id;
+        if (RICH_PREVIEW_EXTS.has(ext) && !previewCache.has(key)) {
+          api("/api/preview", body).then((r) => { if (r && r.ok && r.data) lruSet(previewCache, key, r.data); }).catch(() => {});
+        } else if (!DIRECT_IMAGE_EXTS.has(ext) && ext !== "pdf" && !docCache.has(key)) {
+          api("/api/document", body).then((r) => { if (r && r.ok && r.data) lruSet(docCache, key, r.data); }).catch(() => {});
+        }
+      });
+    }, 80);
+  }
+
+  function renderActivePreview() {
+    const doc = state.activeDoc;
+    const hit = state.activeHit;
+    const preview = state.activePreview;
+    if (!hit) return;
+
+    const ext = (hit.ext || (doc && doc.ext) || "").toLowerCase();
+    const kind = (preview && preview.kind) || clientPreviewKind(ext);
+    const hasFormatted = kind !== "text";
+    el.viewToggle.style.display = hasFormatted ? "inline-flex" : "none";
+    document.querySelectorAll(".view-btn").forEach((b) => {
+      b.setAttribute("aria-pressed", b.dataset.view === state.viewMode ? "true" : "false");
+    });
+
+    const useFormatted = hasFormatted && state.viewMode === "formatted";
+    const fullBody = (doc && doc.body) || "";
+    const truncatedText = fullBody.length > PREVIEW_CHAR_CAP;
+    const displayBody = truncatedText ? fullBody.slice(0, PREVIEW_CHAR_CAP) : fullBody;
+    const terms = extractHighlightTerms(state.query);
+
+    el.readerScroll.innerHTML = "";
+    el.readerScroll.classList.toggle("fill-mode", useFormatted && (kind === "pdf" || kind === "html" || kind === "spreadsheet" || kind === "csv" || kind === "image"));
+
+    let marks = [];
+    let noteText = "";
+
+    if (useFormatted && kind === "docx" && preview && preview.html) {
+      const stage = document.createElement("div");
+      stage.className = "doc-stage";
+      const page = document.createElement("div");
+      page.className = "docx-page";
+      page.innerHTML = preview.html;
+      marks = highlightElementTree(page, terms);
+      stage.appendChild(page);
+      if (preview.truncated) {
+        noteText = "Preview limited for speed. Click Open to view the full Word document.";
+        const note = document.createElement("div");
+        note.className = "viewer-note";
+        note.textContent = noteText;
+        stage.appendChild(note);
+      }
+      el.readerScroll.appendChild(stage);
+    } else if (useFormatted && kind === "pdf") {
+      const pm = (hit.section_label || "").match(/p\.\s*(\d+)/i);
+      const pageHash = pm ? `#page=${pm[1]}` : "";
+      const frame = document.createElement("iframe");
+      frame.className = "pdf-frame";
+      frame.title = hit.filename || "PDF preview";
+      frame.src = rawFileUrl(hit, pageHash);
+      el.readerScroll.appendChild(frame);
+    } else if (useFormatted && kind === "spreadsheet" && preview && preview.sheets && preview.sheets.length) {
+      renderSpreadsheetView(el.readerScroll, preview.sheets, state.activeSheetIdx, false, (idx) => {
+        state.activeSheetIdx = idx;
+        renderActivePreview();
+      });
+      marks = highlightElementTree(el.readerScroll, terms);
+    } else if (useFormatted && kind === "csv" && doc) {
+      const delim = ext === "tsv" ? "\t" : ",";
+      const rows = parseCsvRows(displayBody, delim);
+      renderSpreadsheetView(el.readerScroll, [{ name: hit.filename || "Table", rows, total_rows: rows.length, truncated: truncatedText }], 0, true, () => {});
+      marks = highlightElementTree(el.readerScroll, terms);
+    } else if (useFormatted && kind === "slides" && preview && preview.slides && preview.slides.length) {
+      renderSlidesView(el.readerScroll, preview.slides);
+      marks = highlightElementTree(el.readerScroll, terms);
+    } else if (useFormatted && kind === "markdown" && doc) {
+      const stage = document.createElement("div");
+      stage.className = "doc-stage";
+      const page = document.createElement("div");
+      page.className = "md-page";
+      page.innerHTML = renderMarkdownHtml(displayBody);
+      marks = highlightElementTree(page, terms);
+      stage.appendChild(page);
+      el.readerScroll.appendChild(stage);
+    } else if (useFormatted && kind === "code" && doc) {
+      renderCodeView(el.readerScroll, displayBody, ext);
+      marks = highlightElementTree(el.readerScroll, terms);
+    } else if (useFormatted && kind === "email" && preview && preview.email) {
+      const em = preview.email;
+      const card = document.createElement("div");
+      card.className = "email-card";
+      const head = document.createElement("div");
+      head.className = "email-head";
+      const subj = document.createElement("h3");
+      subj.className = "email-subject";
+      subj.textContent = em.subject || "(No subject)";
+      const meta = document.createElement("div");
+      meta.className = "email-meta";
+      [["From", em.from], ["To", em.to], ["Date", em.date]].forEach(([k, v]) => {
+        if (!v) return;
+        const d = document.createElement("div");
+        d.textContent = `${k}: ${v}`;
+        meta.appendChild(d);
+      });
+      head.append(subj, meta);
+      const body = document.createElement("div");
+      body.className = "email-body";
+      body.textContent = em.body || displayBody;
+      card.append(head, body);
+      marks = highlightElementTree(card, terms);
+      el.readerScroll.appendChild(card);
+    } else if (useFormatted && kind === "html" && preview && preview.html) {
+      const frame = document.createElement("iframe");
+      frame.className = "html-frame";
+      frame.setAttribute("sandbox", "");
+      frame.title = hit.filename || "HTML preview";
+      frame.srcdoc = preview.html;
+      el.readerScroll.appendChild(frame);
+    } else if (useFormatted && kind === "image") {
+      const stage = document.createElement("div");
+      stage.className = "img-stage";
+      const img = document.createElement("img");
+      img.className = "img-viewer";
+      img.alt = hit.filename || "Image preview";
+      img.src = rawFileUrl(hit, "");
+      stage.appendChild(img);
+      el.readerScroll.appendChild(stage);
+    } else if (doc) {
+      const res = buildHighlightedFragment(displayBody, terms);
+      marks = res.marks;
+      const bodyEl = document.createElement("div");
+      bodyEl.className = `reader-body${MONO_EXTS.has(ext) ? " mono" : ""}`;
+      bodyEl.appendChild(res.frag);
+      el.readerScroll.appendChild(bodyEl);
+      if (truncatedText) {
+        const note = document.createElement("div");
+        note.className = "reader-trunc";
+        note.textContent = "Preview limited to the first 250 KB. Click Open to view the full file.";
+        el.readerScroll.appendChild(note);
+      }
+    }
+
+    state.matchEls = marks;
+    state.activeMatchIdx = marks.length ? 0 : -1;
+
+    el.previewMeta.innerHTML = "";
+    const metaItems = [
+      ["Path", (doc && doc.rel_path) || hit.rel_path],
+      ["Size", fmtSize((doc && doc.size_bytes) || hit.size_bytes)],
+      ["Modified", fmtDate((doc && doc.mtime_ns) || hit.mtime_ns)],
+      ["Matches", (useFormatted && (kind === "pdf" || kind === "html" || kind === "image")) ? "Toggle Text for matches" : marks.length.toLocaleString()],
+      ...(doc && doc.index_kind === "ocr" ? [["Source", "OS OCR"]] : []),
+      ...(doc && doc.truncated ? [["Indexed", "Capped at 2 MB"]] : []),
+    ];
+    metaItems.forEach(([k, v]) => {
+      if (!v) return;
+      const s = document.createElement("span");
+      s.appendChild(document.createTextNode(`${k}: `));
+      const b = document.createElement("strong");
+      b.textContent = v;
+      s.appendChild(b);
+      el.previewMeta.appendChild(s);
+    });
+
+    const secs = (doc && Array.isArray(doc.sections)) ? doc.sections : [];
+    el.secJumpBar.innerHTML = "";
+    if (secs.length) {
+      el.secJumpBar.style.display = "flex";
+      secs.slice(0, 16).forEach((sec) => {
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.className = "sec-pill";
+        pill.textContent = sec.label;
+        pill.addEventListener("click", () => {
+          if (useFormatted && kind === "pdf") {
+            const pm = sec.label.match(/p\.\s*(\d+)/i);
+            const frame = el.readerScroll.querySelector(".pdf-frame");
+            if (pm && frame) frame.src = rawFileUrl(hit, `#page=${pm[1]}`);
+            return;
+          }
+          if (useFormatted && kind === "spreadsheet" && preview && preview.sheets) {
+            const idx = preview.sheets.findIndex((sh) => sec.label.includes(sh.name));
+            if (idx >= 0) { state.activeSheetIdx = idx; renderActivePreview(); }
+            return;
+          }
+          if (useFormatted && kind === "slides") {
+            const sm = sec.label.match(/Slide\s+(\d+)/i);
+            const card = sm && document.getElementById(`hanap-slide-${sm[1]}`);
+            if (card) card.scrollIntoView({ block: "start" });
+            return;
+          }
+          const targetMark = marks.find((mk) => displayBody.indexOf(mk.textContent) >= sec.byte_start);
+          if (targetMark) targetMark.scrollIntoView({ block: "center" });
+        });
+        el.secJumpBar.appendChild(pill);
+      });
+    } else {
+      el.secJumpBar.style.display = "none";
+    }
+
+    if (marks.length) {
+      el.matchNav.style.display = "inline-flex";
+      focusMatch(0);
+    } else {
+      el.matchNav.style.display = "none";
+      if (!useFormatted || (kind !== "pdf" && kind !== "html")) {
+        el.readerScroll.scrollTop = 0;
+      }
+    }
+  }
+
   async function loadDocumentPreview(hit) {
     if (state.docAbort) { state.docAbort.abort(); state.docAbort = null; }
     const controller = new AbortController();
@@ -1736,84 +2706,152 @@
     el.prevExtTag.textContent = (hit.ext || "DOC").toUpperCase();
     el.prevTitle.textContent = hit.filename || "";
 
-    try {
-      const res = await api("/api/document", { rel_path: hit.rel_path }, controller.signal);
+    const key = cacheKeyForHit(hit);
+    const ext = (hit.ext || "").toLowerCase();
+    const reqBody = { rel_path: hit.rel_path };
+    if (hit.workspace_id) reqBody.workspace_id = hit.workspace_id;
+
+    state.activeHit = hit;
+    state.viewMode = "formatted";
+    state.activeDoc = lruGet(docCache, key) || null;
+    state.activePreview = lruGet(previewCache, key) || null;
+    state.activeSheetIdx = autoSelectSheet(state.activePreview, hit);
+
+    // 0 ms fast-path: PDF/image paint immediately before any IPC roundtrip.
+    if (ext === "pdf" || DIRECT_IMAGE_EXTS.has(ext)) {
+      state.activePreview = { kind: clientPreviewKind(ext) };
+      renderActivePreview();
+      if (!state.activeDoc) {
+        api("/api/document", reqBody, controller.signal)
+          .then((res) => {
+            if (state.docAbort !== controller || !res || !res.ok || !res.data) return;
+            lruSet(docCache, key, res.data);
+            state.activeDoc = res.data;
+            if (state.viewMode === "text") renderActivePreview();
+            else {
+              el.secJumpBar.innerHTML = "";
+              const secs = Array.isArray(res.data.sections) ? res.data.sections : [];
+              if (secs.length) {
+                el.secJumpBar.style.display = "flex";
+                secs.slice(0, 16).forEach((sec) => {
+                  const pill = document.createElement("button");
+                  pill.type = "button";
+                  pill.className = "sec-pill";
+                  pill.textContent = sec.label;
+                  pill.addEventListener("click", () => {
+                    const pm = sec.label.match(/p\.\s*(\d+)/i);
+                    const frame = el.readerScroll.querySelector(".pdf-frame");
+                    if (pm && frame) frame.src = rawFileUrl(hit, `#page=${pm[1]}`);
+                  });
+                  el.secJumpBar.appendChild(pill);
+                });
+              }
+            }
+          })
+          .catch(() => {});
+      }
+      schedulePrefetch();
+      return;
+    }
+
+    // Client-side formatted kinds (md/csv/tsv/json/code/txt): skip /api/preview roundtrip entirely!
+    if (!RICH_PREVIEW_EXTS.has(ext)) {
+      if (state.activeDoc) {
+        state.activePreview = { kind: clientPreviewKind(ext) };
+        renderActivePreview();
+        schedulePrefetch();
+        return;
+      }
+      try {
+        const res = await api("/api/document", reqBody, controller.signal);
+        if (state.docAbort !== controller) return;
+        if (!res || !res.ok || !res.data) {
+          el.viewToggle.style.display = "none";
+          el.readerScroll.classList.remove("fill-mode");
+          el.readerScroll.innerHTML = '<div class="pane-empty">Preview unavailable. Click Open to launch this file directly.</div>';
+          el.matchNav.style.display = "none";
+          return;
+        }
+        lruSet(docCache, key, res.data);
+        state.activeDoc = res.data;
+        state.activePreview = { kind: clientPreviewKind(ext) };
+        renderActivePreview();
+        schedulePrefetch();
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+      }
+      return;
+    }
+
+    // Rich OOXML/EML/HTML: paint cached or freshly-fetched preview immediately; load /api/document concurrently.
+    if (state.activePreview) {
+      renderActivePreview();
+    }
+    const prevPromise = state.activePreview
+      ? Promise.resolve(state.activePreview)
+      : api("/api/preview", reqBody, controller.signal)
+          .then((r) => {
+            if (r && r.ok && r.data) { lruSet(previewCache, key, r.data); return r.data; }
+            return null;
+          })
+          .catch(() => null);
+
+    const docPromise = state.activeDoc
+      ? Promise.resolve(state.activeDoc)
+      : api("/api/document", reqBody, controller.signal)
+          .then((r) => {
+            if (r && r.ok && r.data) { lruSet(docCache, key, r.data); return r.data; }
+            return null;
+          })
+          .catch(() => null);
+
+    prevPromise.then((prev) => {
+      if (state.docAbort !== controller || !prev) return;
+      state.activePreview = prev;
+      state.activeSheetIdx = autoSelectSheet(prev, hit);
+      if (state.viewMode === "formatted") renderActivePreview();
+    });
+
+    docPromise.then((doc) => {
       if (state.docAbort !== controller) return;
-      if (!res.ok || !res.data) {
+      if (!doc && !state.activePreview) {
+        el.viewToggle.style.display = "none";
+        el.readerScroll.classList.remove("fill-mode");
         el.readerScroll.innerHTML = '<div class="pane-empty">Preview unavailable. Click Open to launch this file directly.</div>';
         el.matchNav.style.display = "none";
         return;
       }
-      state.activeDoc = res.data;
-      const fullBody = res.data.body || "";
-      const truncated = fullBody.length > PREVIEW_CHAR_CAP;
-      const displayBody = truncated ? fullBody.slice(0, PREVIEW_CHAR_CAP) : fullBody;
-      const terms = extractHighlightTerms(state.query);
-      const { frag, marks } = buildHighlightedFragment(displayBody, terms);
-      state.matchEls = marks;
-      state.activeMatchIdx = marks.length ? 0 : -1;
-
-      el.previewMeta.innerHTML = "";
-      const metaItems = [
-        ["Path", res.data.rel_path],
-        ["Size", fmtSize(res.data.size_bytes)],
-        ["Modified", fmtDate(res.data.mtime_ns)],
-        ["Matches", marks.length.toLocaleString()],
-        ...(res.data.index_kind === "ocr" ? [["Source", "OS OCR"]] : []),
-        ...(res.data.truncated ? [["Indexed", "Capped at 2 MB"]] : []),
-      ];
-      metaItems.forEach(([k, v]) => {
-        if (!v) return;
-        const s = document.createElement("span");
-        s.appendChild(document.createTextNode(`${k}: `));
-        const b = document.createElement("strong");
-        b.textContent = v;
-        s.appendChild(b);
-        el.previewMeta.appendChild(s);
-      });
-
-      const secs = Array.isArray(res.data.sections) ? res.data.sections : [];
-      el.secJumpBar.innerHTML = "";
-      if (secs.length) {
-        el.secJumpBar.style.display = "flex";
-        secs.slice(0, 16).forEach((sec) => {
-          const pill = document.createElement("button");
-          pill.type = "button";
-          pill.className = "sec-pill";
-          pill.textContent = sec.label;
-          pill.addEventListener("click", () => {
-            const targetMark = marks.find((_, i) => i >= 0 && displayBody.indexOf(marks[i].textContent) >= sec.byte_start);
-            if (targetMark) targetMark.scrollIntoView({ block: "center" });
-          });
-          el.secJumpBar.appendChild(pill);
-        });
-      } else {
-        el.secJumpBar.style.display = "none";
+      if (doc) {
+        state.activeDoc = doc;
+        // Re-render only when Text view is active or preview failed; otherwise update metadata/section pills silently.
+        if (state.viewMode === "text" || !state.activePreview) renderActivePreview();
+        else {
+          const secs = Array.isArray(doc.sections) ? doc.sections : [];
+          el.secJumpBar.innerHTML = "";
+          if (secs.length) {
+            el.secJumpBar.style.display = "flex";
+            secs.slice(0, 16).forEach((sec) => {
+              const pill = document.createElement("button");
+              pill.type = "button";
+              pill.className = "sec-pill";
+              pill.textContent = sec.label;
+              pill.addEventListener("click", () => {
+                if (state.activePreview && state.activePreview.kind === "spreadsheet" && state.activePreview.sheets) {
+                  const idx = state.activePreview.sheets.findIndex((sh) => sec.label.includes(sh.name));
+                  if (idx >= 0) { state.activeSheetIdx = idx; renderActivePreview(); }
+                } else if (state.activePreview && state.activePreview.kind === "slides") {
+                  const sm = sec.label.match(/Slide\s+(\d+)/i);
+                  const card = sm && document.getElementById(`hanap-slide-${sm[1]}`);
+                  if (card) card.scrollIntoView({ block: "start" });
+                }
+              });
+              el.secJumpBar.appendChild(pill);
+            });
+          }
+        }
       }
-
-      const bodyEl = document.createElement("div");
-      bodyEl.className = `reader-body${MONO_EXTS.has((res.data.ext || "").toLowerCase()) ? " mono" : ""}`;
-      bodyEl.appendChild(frag);
-
-      el.readerScroll.innerHTML = "";
-      el.readerScroll.appendChild(bodyEl);
-      if (truncated) {
-        const note = document.createElement("div");
-        note.className = "reader-trunc";
-        note.textContent = "Preview limited to the first 250 KB. Click Open to view the full file.";
-        el.readerScroll.appendChild(note);
-      }
-
-      if (marks.length) {
-        el.matchNav.style.display = "inline-flex";
-        focusMatch(0);
-      } else {
-        el.matchNav.style.display = "none";
-        el.readerScroll.scrollTop = 0;
-      }
-    } catch (err) {
-      if (err && err.name === "AbortError") return;
-    }
+      schedulePrefetch();
+    });
   }
 
   function focusMatch(idx) {
@@ -2174,6 +3212,12 @@
   });
   el.prevMatchBtn.addEventListener("click", () => focusMatch(state.activeMatchIdx - 1));
   el.nextMatchBtn.addEventListener("click", () => focusMatch(state.activeMatchIdx + 1));
+  document.querySelectorAll(".view-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.viewMode = btn.dataset.view;
+      renderActivePreview();
+    });
+  });
   el.copyQuoteBtn.addEventListener("click", copyQuote);
   el.revealBtn.addEventListener("click", () => state.activeDoc && revealFile(state.activeDoc.abs_path));
   el.copyPathBtn.addEventListener("click", () => state.activeDoc && copyText(state.activeDoc.abs_path, "Copied full path"));

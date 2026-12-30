@@ -2,6 +2,7 @@ use crate::index::{DocumentDetail, IndexError, SearchHit, SearchIndex, SearchOpt
 use crate::manifest::{Manifest, SkippedFileInfo};
 use crate::ocr::ocr_file;
 use crate::paths::{canonicalize_folder, default_index_base_dir, folder_id, index_store_dir_with_base};
+use crate::preview::{render_file_preview, FilePreview};
 use crate::sync::{apply_ocr_result, sync_folder_with_config, upsert_single_file, SyncConfig, SyncSummary};
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
@@ -363,6 +364,43 @@ impl WorkspaceManager {
             }
         }
         Ok(None)
+    }
+
+    pub fn resolve_safe_file(&self, workspace_id: Option<&str>, rel_path: &str) -> Option<PathBuf> {
+        if rel_path.trim().is_empty() {
+            return None;
+        }
+        let roots: Vec<PathBuf> = {
+            let guard = self.workspaces.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .iter()
+                .filter(|w| match workspace_id {
+                    Some(id) if !id.is_empty() => w.config.id == id,
+                    _ => true,
+                })
+                .map(|w| PathBuf::from(&w.config.path))
+                .collect()
+        };
+        for root in roots {
+            let Ok(canon_root) = fs::canonicalize(&root) else {
+                continue;
+            };
+            let cand = canon_root.join(rel_path);
+            let Ok(canon_target) = fs::canonicalize(&cand) else {
+                continue;
+            };
+            if canon_target.starts_with(&canon_root) && canon_target.is_file() {
+                return Some(canon_target);
+            }
+        }
+        None
+    }
+
+    pub fn preview_document(&self, workspace_id: Option<&str>, rel_path: &str) -> Result<Option<FilePreview>, String> {
+        let Some(target) = self.resolve_safe_file(workspace_id, rel_path) else {
+            return Ok(None);
+        };
+        render_file_preview(&target).map(Some)
     }
 
     pub fn skipped_files(&self, workspace_id: Option<&str>) -> Vec<SkippedFileInfo> {

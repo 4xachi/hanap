@@ -209,7 +209,10 @@ where
             continue;
         }
         let path = entry.path();
-        if path.file_name().is_some_and(|n| n == ".hanapignore") {
+        if path.file_name().is_some_and(|n| {
+            let s = n.to_string_lossy();
+            s == ".hanapignore" || s.starts_with("~$")
+        }) {
             continue;
         }
         let Ok(meta) = entry.metadata() else {
@@ -586,7 +589,10 @@ pub fn upsert_single_file(
     let Some(rel_path) = normalize_rel_path(folder_root, abs_path) else {
         return Ok(());
     };
-    if abs_path.file_name().is_some_and(|n| n == ".hanapignore") {
+    if abs_path.file_name().is_some_and(|n| {
+        let s = n.to_string_lossy();
+        s == ".hanapignore" || s.starts_with("~$")
+    }) {
         return Ok(());
     }
 

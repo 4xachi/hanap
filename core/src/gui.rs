@@ -185,6 +185,7 @@ pub fn run_gui() -> Result<(), String> {
         }
     });
 
+    let mgr_proto = mgr.clone();
     let mgr_ipc = mgr.clone();
     let cfg_ipc = cfg.clone();
     let cancel_ipc = sync_cancel.clone();
@@ -199,6 +200,24 @@ pub fn run_gui() -> Result<(), String> {
                 Response::builder()
                     .header(CONTENT_TYPE, "text/html; charset=utf-8")
                     .body(EMBEDDED_UI_HTML.as_bytes().to_vec().into())
+                    .unwrap()
+            } else if path == "/api/raw-file" {
+                let query = request.uri().query().unwrap_or("");
+                let rel_path = query_param(query, "rel_path").unwrap_or_default();
+                let ws_id = query_param(query, "workspace_id");
+                let range_hdr = request
+                    .headers()
+                    .get("range")
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned);
+                if let Some(target) = mgr_proto.resolve_safe_file(ws_id.as_deref(), &rel_path) {
+                    if let Some(resp) = serve_file_with_range(&target, range_hdr.as_deref()) {
+                        return resp;
+                    }
+                }
+                Response::builder()
+                    .status(404)
+                    .body(b"Not Found".to_vec().into())
                     .unwrap()
             } else {
                 Response::builder()
@@ -427,6 +446,15 @@ fn dispatch_ipc(
                 Err(e) => json!({"ok": false, "error": {"code": "index_error", "message": e.to_string()}}),
             }
         }
+        "/api/preview" => {
+            let rel = body.get("rel_path").and_then(Value::as_str).unwrap_or("");
+            let ws = body.get("workspace_id").and_then(Value::as_str);
+            match mgr.preview_document(ws, rel) {
+                Ok(Some(preview)) => json!({"ok": true, "data": preview}),
+                Ok(None) => json!({"ok": false, "error": {"code": "not_found", "message": "Document not found"}}),
+                Err(e) => json!({"ok": false, "error": {"code": "preview_error", "message": e}}),
+            }
+        }
         "/api/skipped" => {
             let ws = body.get("workspace_id").and_then(Value::as_str);
             json!({"ok": true, "data": mgr.skipped_files(ws)})
@@ -481,4 +509,119 @@ fn dispatch_ipc(
         }
         _ => json!({"ok": false, "error": "not_found"}),
     }
+}
+
+fn query_param(query: &str, key: &str) -> Option<String> {
+    for pair in query.split('&') {
+        let (k, v) = pair.split_once('=')?;
+        if k == key {
+            return Some(percent_decode(v));
+        }
+    }
+    None
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < bytes.len() => {
+                if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                    out.push((hi << 4) | lo);
+                    i += 3;
+                } else {
+                    out.push(bytes[i]);
+                    i += 1;
+                }
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn raw_mime_for_path(path: &Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()).as_deref() {
+        Some("pdf") => "application/pdf",
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("bmp") => "image/bmp",
+        Some("gif") => "image/gif",
+        Some("tif") | Some("tiff") => "image/tiff",
+        _ => "application/octet-stream",
+    }
+}
+
+fn serve_file_with_range(path: &Path, range_hdr: Option<&str>) -> Option<Response<std::borrow::Cow<'static, [u8]>>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = fs::File::open(path).ok()?;
+    let total = file.metadata().ok()?.len();
+    let mime = raw_mime_for_path(path);
+
+    if let Some(raw) = range_hdr.and_then(|h| h.strip_prefix("bytes=")) {
+        let first = raw.split(',').next()?.trim();
+        let (start_s, end_s) = first.split_once('-')?;
+        let (start, end) = if start_s.is_empty() {
+            let suffix = end_s.parse::<u64>().ok()?;
+            (total.saturating_sub(suffix), total.saturating_sub(1))
+        } else {
+            let s = start_s.parse::<u64>().ok()?;
+            let e = if end_s.is_empty() {
+                total.saturating_sub(1)
+            } else {
+                end_s.parse::<u64>().ok()?.min(total.saturating_sub(1))
+            };
+            (s, e)
+        };
+        if total == 0 || start >= total || end < start {
+            return Response::builder()
+                .status(416)
+                .header("Content-Range", format!("bytes */{total}"))
+                .body(std::borrow::Cow::Owned(Vec::new()))
+                .ok();
+        }
+        let len = end - start + 1;
+        file.seek(SeekFrom::Start(start)).ok()?;
+        let mut buf = vec![0u8; len as usize];
+        file.read_exact(&mut buf).ok()?;
+        return Response::builder()
+            .status(206)
+            .header(CONTENT_TYPE, mime)
+            .header("Content-Disposition", "inline")
+            .header("Accept-Ranges", "bytes")
+            .header("Content-Range", format!("bytes {start}-{end}/{total}"))
+            .header("Content-Length", len.to_string())
+            .body(std::borrow::Cow::Owned(buf))
+            .ok();
+    }
+
+    let mut buf = Vec::with_capacity(total as usize);
+    file.read_to_end(&mut buf).ok()?;
+    Response::builder()
+        .status(200)
+        .header(CONTENT_TYPE, mime)
+        .header("Content-Disposition", "inline")
+        .header("Accept-Ranges", "bytes")
+        .header("Content-Length", total.to_string())
+        .body(std::borrow::Cow::Owned(buf))
+        .ok()
 }

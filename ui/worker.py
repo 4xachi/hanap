@@ -207,6 +207,9 @@ class HanapWorker:
     def get_document(self, rel_path: str) -> int:
         return self._send({"op": "get_document", "rel_path": rel_path})
 
+    def preview_document(self, rel_path: str) -> int:
+        return self._send({"op": "preview_document", "rel_path": rel_path})
+
     def cancel_index(self) -> int:
         return self._send({"op": "cancel_index"})
 

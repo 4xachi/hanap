@@ -40,6 +40,10 @@ enum Request {
         id: u64,
         rel_path: String,
     },
+    PreviewDocument {
+        id: u64,
+        rel_path: String,
+    },
     SkippedFiles {
         id: u64,
     },
@@ -356,6 +360,27 @@ pub fn run_stdio_worker() -> io::Result<()> {
                         format!("Document not found: {rel_path}"),
                     )?,
                     Err(err) => out.send_err(id, started, "index_error", err.to_string())?,
+                }
+            }
+            Request::PreviewDocument { id, rel_path } => {
+                let Some(root) = state.folder_path.as_ref() else {
+                    out.send_err(id, started, "no_folder_open", "No folder is currently open")?;
+                    continue;
+                };
+                let (Ok(canon_root), Ok(canon_target)) = (
+                    std::fs::canonicalize(root),
+                    std::fs::canonicalize(root.join(&rel_path)),
+                ) else {
+                    out.send_err(id, started, "not_found", format!("File not found: {rel_path}"))?;
+                    continue;
+                };
+                if !canon_target.starts_with(&canon_root) || !canon_target.is_file() {
+                    out.send_err(id, started, "not_found", format!("File not found: {rel_path}"))?;
+                    continue;
+                }
+                match crate::preview::render_file_preview(&canon_target) {
+                    Ok(preview) => out.send_ok(id, started, preview)?,
+                    Err(msg) => out.send_err(id, started, "preview_error", msg)?,
                 }
             }
             Request::SkippedFiles { id } => {

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import mimetypes
 import os
 import queue
 import shutil
 import subprocess
 import sys
 import threading
+import urllib.parse
 import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -346,6 +348,11 @@ class WorkerBroker:
             return {"ok": False, "error": {"code": "bad_request", "message": "Missing rel_path"}}
         return self._call(lambda: self.worker.get_document(rel_path))
 
+    def preview_document(self, rel_path: str) -> dict[str, Any]:
+        if not rel_path.strip() or not self.current_folder:
+            return {"ok": False, "error": {"code": "bad_request", "message": "Missing rel_path"}}
+        return self._call(lambda: self.worker.preview_document(rel_path))
+
     def update_saved_search(self, action: str, query: str, ext_filter: str = "All") -> dict[str, Any]:
         with self._lock:
             if action == "remove":
@@ -437,6 +444,68 @@ def _make_handler(broker: WorkerBroker) -> type[BaseHTTPRequestHandler]:
                 self._send_json(broker.get_state())
                 return
 
+            if route == "/api/raw-file":
+                if not broker.current_folder:
+                    self._send_json({"ok": False, "error": "no_folder"}, status=HTTPStatus.NOT_FOUND)
+                    return
+                qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                rel = (qs.get("rel_path") or [""])[0]
+                if not rel:
+                    self._send_json({"ok": False, "error": "missing_rel_path"}, status=HTTPStatus.BAD_REQUEST)
+                    return
+                root = Path(broker.current_folder).resolve()
+                target = (root / rel).resolve()
+                if not target.is_relative_to(root) or not target.is_file():
+                    self._send_json({"ok": False, "error": "not_found"}, status=HTTPStatus.NOT_FOUND)
+                    return
+                mime, _ = mimetypes.guess_type(str(target))
+                total = target.stat().st_size
+                range_hdr = (self.headers.get("Range") or "").strip()
+                if range_hdr.startswith("bytes="):
+                    spec = range_hdr[6:].split(",", 1)[0].strip()
+                    if "-" in spec:
+                        s_str, e_str = spec.split("-", 1)
+                        try:
+                            if not s_str:
+                                suffix = int(e_str)
+                                start = max(0, total - suffix)
+                                end = max(0, total - 1)
+                            else:
+                                start = int(s_str)
+                                end = min(total - 1, int(e_str)) if e_str else max(0, total - 1)
+                            if total == 0 or start >= total or end < start:
+                                self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                                self.send_header("Content-Range", f"bytes */{total}")
+                                self.send_header("Content-Length", "0")
+                                self.end_headers()
+                                return
+                            length = end - start + 1
+                            with target.open("rb") as fh:
+                                fh.seek(start)
+                                chunk = fh.read(length)
+                            self.send_response(HTTPStatus.PARTIAL_CONTENT)
+                            self.send_header("Content-Type", mime or "application/octet-stream")
+                            self.send_header("Content-Disposition", "inline")
+                            self.send_header("Accept-Ranges", "bytes")
+                            self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
+                            self.send_header("Cache-Control", "no-store")
+                            self.send_header("Content-Length", str(len(chunk)))
+                            self.end_headers()
+                            self.wfile.write(chunk)
+                            return
+                        except ValueError:
+                            pass
+                data = target.read_bytes()
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", mime or "application/octet-stream")
+                self.send_header("Content-Disposition", "inline")
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+
             if route == "/api/events":
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -446,6 +515,15 @@ def _make_handler(broker: WorkerBroker) -> type[BaseHTTPRequestHandler]:
                 sub = broker.subscribe()
                 try:
                     self.wfile.write(b": connected\n\n")
+                    with broker._lock:
+                        if broker.syncing and broker.last_progress:
+                            snap = {"type": "event", "event": "index_progress", "data": broker.last_progress}
+                        elif not broker.syncing and broker.last_sync:
+                            snap = {"type": "event", "event": "index_done", "data": broker.last_sync}
+                        else:
+                            snap = None
+                    if snap is not None:
+                        self.wfile.write(f"data: {json.dumps(snap, ensure_ascii=False)}\n\n".encode("utf-8"))
                     self.wfile.flush()
                     while not broker._stop.is_set():
                         try:
@@ -509,6 +587,10 @@ def _make_handler(broker: WorkerBroker) -> type[BaseHTTPRequestHandler]:
             if route == "/api/document":
                 rel_path = str(body.get("rel_path", ""))
                 self._send_json(broker.get_document(rel_path))
+                return
+            if route == "/api/preview":
+                rel_path = str(body.get("rel_path", ""))
+                self._send_json(broker.preview_document(rel_path))
                 return
             if route == "/api/saved-searches":
                 action = str(body.get("action", "add"))
